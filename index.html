@@ -175,14 +175,17 @@
     }
 
     // Reads valueQuantity.value and unit from a result; missing quantities show
-    // "Not recorded", while available values include their units and date.
-    function quantityResult(observation) {
+    // "Not recorded". Optional decimal places format height to 2 and lipids to 0.
+    // The student should see the requested precision, units, and measurement date.
+    function quantityResult(observation, decimalPlaces) {
       var quantity = observation && observation.valueQuantity;
       if (!quantity || quantity.value === undefined || quantity.value === null) {
         return { value: "Not recorded", date: "" };
       }
+      var formattedValue = decimalPlaces === undefined
+        ? String(quantity.value) : Number(quantity.value).toFixed(decimalPlaces);
       return {
-        value: String(quantity.value) + (quantity.unit ? " " + quantity.unit : ""),
+        value: formattedValue + (quantity.unit ? " " + quantity.unit : ""),
         date: observationDate(observation)
       };
     }
@@ -252,10 +255,10 @@
       document.getElementById("results-list").hidden = !hasAny;
       if (!hasAny) return;
 
-      renderResult("height-value", quantityResult(mostRecentForCode(observations, "8302-2")));
+      renderResult("height-value", quantityResult(mostRecentForCode(observations, "8302-2"), 2));
       renderResult("blood-pressure-value", bloodPressureResult(observations));
-      renderResult("hdl-value", quantityResult(mostRecentForCode(observations, "2085-9")));
-      renderResult("ldl-value", quantityResult(mostRecentForCode(observations, "13457-7")));
+      renderResult("hdl-value", quantityResult(mostRecentForCode(observations, "2085-9"), 0));
+      renderResult("ldl-value", quantityResult(mostRecentForCode(observations, "13457-7"), 0));
     }
 
     // Shows a plain-language error while leaving the patient's identity visible.
