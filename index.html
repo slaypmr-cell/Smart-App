@@ -46,6 +46,12 @@
     .lab-item dt { color: #17212b; }
     .lab-item dd { margin-top: 0.2rem; color: #b42318; font-weight: 650; }
     .lab-item small { display: block; color: #536270; font-weight: 400; }
+    .physician-list { display: grid; gap: 0.75rem; margin: 0; }
+    .physician-item { padding: 0.85rem 0; border-bottom: 1px solid #e5eaf0; }
+    .physician-item:last-child { border-bottom: 0; padding-bottom: 0; }
+    .physician-item dt { color: #17212b; }
+    .physician-item dd { margin-top: 0.2rem; color: #b42318; font-weight: 600; }
+    .physician-item small { display: block; color: #536270; font-weight: 400; }
 
     .muted { color: #465563; }
     .error { padding: 0.8rem 1rem; border-left: 4px solid #9b2c2c; background: #fff; color: #762323; }
@@ -130,6 +136,15 @@
       <p class="muted"><a href="https://www.deadiversion.usdoj.gov/schedules/schedules.html" target="_blank" rel="noopener noreferrer">DEA Controlled Substance Schedules</a> · <a href="https://www.govinfo.gov/content/pkg/CFR-2025-title21-vol9/xhtml/CFR-2025-title21-vol9-part1308.html" target="_blank" rel="noopener noreferrer">21 CFR Part 1308</a></p>
     </section>
 
+    <section id="physician-section" class="panel" aria-labelledby="physician-title" hidden>
+      <h2 id="physician-title">Physicians seen (last 36 months)</h2>
+      <p class="muted">Clinicians are identified from the patient’s encounter participants. Specialty and contact details are shown only when present in the connected FHIR record. The encounter list may not include every clinician involved in care.</p>
+      <p id="physician-loading" class="muted" role="status">Loading physician and encounter records…</p>
+      <p id="physician-empty" class="muted" hidden>No physician participants found in encounters during the last 36 months.</p>
+      <p id="physician-error" class="error" role="alert" hidden>Physician information could not be loaded.</p>
+      <dl id="physician-list" class="physician-list"></dl>
+    </section>
+
     <p id="share-button-wrap" class="share-controls" hidden><button type="button" id="open-share-picker" class="action-button">Generate QR Code</button></p>
 
     <section id="share-picker" class="panel share-controls" aria-labelledby="share-title" hidden>
@@ -166,9 +181,10 @@
             loadObservations(client, patient),
             loadLabValues(client, patient),
             loadImaging(client, patient),
-            loadMedications(client, patient)
+            loadMedications(client, patient),
+            loadPhysicians(client, patient)
           ]).then(function (results) {
-            return { observations: results[0], labs: results[1], imaging: results[2], medications: results[3] };
+            return { observations: results[0], labs: results[1], imaging: results[2], medications: results[3], physicians: results[4] };
           });
         });
       })
@@ -177,6 +193,7 @@
         showLabValues(results.labs);
         showImaging(results.imaging);
         showMedications(results.medications);
+        showPhysicians(results.physicians);
       })
       .catch(function (error) {
         document.getElementById("loading").hidden = true;
@@ -498,6 +515,164 @@
             partialFailure: results[0].failed !== results[1].failed
           };
         });
+    }
+
+    // Retrieves encounters from the last 36 months and resolves clinicians
+    // referenced by Encounter.participant.individual.
+    function loadPhysicians(client, patient) {
+      var since = dateThirtySixMonthsAgo();
+      var query = "Encounter?patient=" + encodeURIComponent(patient.id)
+        + "&date=ge" + since + "&_sort=-date&_count=100";
+      return client.request(query, { pageLimit: 0 }).then(function (response) {
+        var bundles = Array.isArray(response) ? response : [response];
+        var encounters = [];
+        bundles.forEach(function (bundle) {
+          (bundle && Array.isArray(bundle.entry) ? bundle.entry : []).forEach(function (entry) {
+            var encounter = entry && entry.resource;
+            if (encounter && encounter.resourceType === "Encounter"
+              && encounter.status !== "entered-in-error" && encounter.status !== "cancelled") {
+              encounters.push(encounter);
+            }
+          });
+        });
+        var references = {};
+        encounters.forEach(function (encounter) {
+          (encounter.participant || []).forEach(function (participant) {
+            var individual = participant.individual;
+            if (individual && individual.reference
+              && /^(Practitioner|PractitionerRole)\//.test(individual.reference)) {
+              if (!references[individual.reference]) references[individual.reference] = [];
+              references[individual.reference].push(encounter);
+            }
+          });
+        });
+        return Promise.all(Object.keys(references).map(function (reference) {
+          return client.request(reference).then(function (resource) {
+            if (resource.resourceType === "PractitionerRole") {
+              var practitionerRef = resource.practitioner && resource.practitioner.reference;
+              if (!practitionerRef) return { role: resource, practitioner: null, encounters: references[reference] };
+              return client.request(practitionerRef).then(function (practitioner) {
+                return { role: resource, practitioner: practitioner, encounters: references[reference] };
+              }).catch(function () {
+                return { role: resource, practitioner: null, encounters: references[reference] };
+              });
+            }
+            return { role: null, practitioner: resource, encounters: references[reference] };
+          }).catch(function () {
+            return { role: null, practitioner: null, reference: reference, encounters: references[reference] };
+          });
+        })).then(function (resolved) {
+          var merged = {};
+          resolved.forEach(function (provider) {
+            var practitioner = provider.practitioner;
+            var role = provider.role;
+            var ref = practitioner && practitioner.id ? "Practitioner/" + practitioner.id
+              : provider.reference || (role && role.id ? "PractitionerRole/" + role.id : "");
+            if (!ref) return;
+            if (!merged[ref]) merged[ref] = { practitioner: practitioner, roles: [], encounters: [] };
+            if (role) merged[ref].roles.push(role);
+            merged[ref].encounters = merged[ref].encounters.concat(provider.encounters || []);
+          });
+          return { providers: Object.keys(merged).map(function (key) { return merged[key]; }), failed: false };
+        });
+      }).catch(function () {
+        return { providers: [], failed: true };
+      });
+    }
+
+    // Displays only clinician details supplied by the connected FHIR resources.
+    function showPhysicians(data) {
+      var section = document.getElementById("physician-section");
+      var loading = document.getElementById("physician-loading");
+      var empty = document.getElementById("physician-empty");
+      var error = document.getElementById("physician-error");
+      var list = document.getElementById("physician-list");
+      section.hidden = false;
+      loading.hidden = true;
+      if (data.failed) {
+        error.textContent = "Physician encounters could not be loaded. Confirm the app has Encounter.read, Practitioner.read, and PractitionerRole.read access, then sign in again.";
+        error.hidden = false;
+        return;
+      }
+      if (!data.providers.length) {
+        empty.hidden = false;
+        return;
+      }
+      data.providers.forEach(function (provider) {
+        var practitioner = provider.practitioner || {};
+        var roles = provider.roles || [];
+        var name = formatPractitionerName(practitioner);
+        if (name === "Name not recorded") {
+          var participant = provider.encounters[0] && (provider.encounters[0].participant || []).filter(function (p) {
+            return p.individual && p.individual.display;
+          })[0];
+          if (participant) name = participant.individual.display;
+        }
+        var specialties = [];
+        roles.forEach(function (role) {
+          (role.specialty || []).forEach(function (concept) {
+            var label = codeableConceptLabel(concept);
+            if (label && specialties.indexOf(label) === -1) specialties.push(label);
+          });
+        });
+        (practitioner.qualification || []).forEach(function (qualification) {
+          var label = codeableConceptLabel(qualification.code);
+          if (label && specialties.indexOf(label) === -1) specialties.push(label);
+        });
+        var contact = [];
+        [practitioner.telecom].concat(roles.map(function (role) { return role.telecom; }))
+          .forEach(function (entries) {
+            (entries || []).forEach(function (entry) {
+              if (!entry.value) return;
+              var label = entry.system === "phone" ? "Phone: " + entry.value
+                : entry.system === "email" ? "Email: " + entry.value
+                : entry.system === "url" ? "Website: " + entry.value : entry.value;
+              if (contact.indexOf(label) === -1) contact.push(label);
+            });
+          });
+        var dates = provider.encounters.map(function (encounter) {
+          return encounter.period && (encounter.period.start || encounter.period.end) || encounter.date || "";
+        }).filter(Boolean).sort();
+        dates = dates.filter(function (date, index) { return dates.indexOf(date) === index; });
+        var item = document.createElement("div");
+        item.className = "physician-item";
+        var heading = document.createElement("dt");
+        heading.textContent = name;
+        var detail = document.createElement("dd");
+        detail.textContent = "Specialty: " + (specialties.length ? specialties.join(", ") : "Not recorded");
+        var meta = document.createElement("small");
+        meta.textContent = (contact.length ? contact.join(" · ") : "Contact information not recorded")
+          + " · Encounters: " + (dates.length ? dates.map(displayDate).join(", ") : "Date not recorded");
+        detail.appendChild(document.createElement("br"));
+        detail.appendChild(meta);
+        item.appendChild(heading);
+        item.appendChild(detail);
+        list.appendChild(item);
+      });
+    }
+
+    function formatPractitionerName(practitioner) {
+      var names = Array.isArray(practitioner.name) ? practitioner.name : [];
+      var name = names.filter(function (item) { return item && item.use === "official"; })[0]
+        || names.filter(Boolean)[0];
+      if (!name) return "Name not recorded";
+      if (name.text) return name.text;
+      var given = Array.isArray(name.given) ? name.given.join(" ") : "";
+      return (given + " " + (name.family || "")).trim() || "Name not recorded";
+    }
+
+    function codeableConceptLabel(concept) {
+      if (!concept) return "";
+      if (concept.text) return concept.text;
+      var coding = (concept.coding || []).filter(function (item) { return item.display || item.code; })[0];
+      return coding ? (coding.display || coding.code) : "";
+    }
+
+    function dateThirtySixMonthsAgo() {
+      var date = new Date();
+      date.setFullYear(date.getFullYear() - 3);
+      return date.getFullYear() + "-" + String(date.getMonth() + 1).padStart(2, "0")
+        + "-" + String(date.getDate()).padStart(2, "0");
     }
 
     // Resolves CodeableConcept medication names and referenced Medication resources.
