@@ -168,7 +168,7 @@
         if (latestShareResults[key]) payload[key] = latestShareResults[key];
       });
       var shareUrl = new URL("share.html", location.href);
-      shareUrl.searchParams.set("data", encodeURIComponent(JSON.stringify(payload)));
+      shareUrl.searchParams.set("data", JSON.stringify(payload));
       window.open(shareUrl.toString(), "_blank", "noopener");
     });
 
