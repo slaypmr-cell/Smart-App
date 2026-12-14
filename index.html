@@ -29,6 +29,11 @@
     .result dt { color: #17212b; font-size: 1rem; }
     .result dd { color: #b42318; font-size: 1.05rem; font-weight: 650; text-align: right; }
     .result time { display: block; margin-top: 0.15rem; color: #536270; font-size: 0.85rem; font-weight: 400; }
+    .imaging-list { display: grid; gap: 0.75rem; margin: 0; }
+    .imaging-item { padding: 0.85rem 0; border-bottom: 1px solid #e5eaf0; }
+    .imaging-item:last-child { border-bottom: 0; padding-bottom: 0; }
+    .imaging-item dt { color: #17212b; }
+    .imaging-item dd { margin-top: 0.2rem; color: #b42318; font-weight: 600; }
     .muted { color: #465563; }
     .error { padding: 0.8rem 1rem; border-left: 4px solid #9b2c2c; background: #fff; color: #762323; }
     .share-controls { margin-top: 1rem; }
@@ -85,6 +90,14 @@
       </dl>
     </section>
 
+    <section id="imaging-section" class="panel" aria-labelledby="imaging-title" hidden>
+      <h2 id="imaging-title">Imaging studies (last 12 months)</h2>
+      <p id="imaging-loading" class="muted" role="status">Loading imaging studies…</p>
+      <p id="imaging-empty" class="muted" hidden>no studies found</p>
+      <p id="imaging-error" class="error" role="alert" hidden>Imaging studies could not be loaded.</p>
+      <dl id="imaging-list" class="imaging-list"></dl>
+    </section>
+
     <p id="share-button-wrap" class="share-controls" hidden><button type="button" id="open-share-picker" class="action-button">Generate QR Code</button></p>
 
     <section id="share-picker" class="panel share-controls" aria-labelledby="share-title" hidden>
@@ -116,11 +129,17 @@
         return client.patient.read().then(function (patient) {
           showPatient(patient);
           document.getElementById("loading").hidden = false;
-          return loadObservations(client, patient);
+          return Promise.all([
+            loadObservations(client, patient),
+            loadImaging(client, patient)
+          ]).then(function (results) {
+            return { observations: results[0], imaging: results[1] };
+          });
         });
       })
-      .then(function (observations) {
-        showObservations(observations);
+      .then(function (results) {
+        showObservations(results.observations);
+        showImaging(results.imaging);
       })
       .catch(function (error) {
         document.getElementById("loading").hidden = true;
@@ -196,6 +215,123 @@
           ? bundle.entry.map(function (entry) { return entry.resource; }).filter(Boolean)
           : [];
       });
+    }
+
+    // Requests the signed-in patient's ImagingStudy and radiology DiagnosticReport
+    // records from the last 12 months. The student sees only this patient's imaging.
+    function loadImaging(client, patient) {
+      var since = dateTwelveMonthsAgo();
+      var patientId = encodeURIComponent(patient.id);
+      var imagingQuery = "ImagingStudy?patient=" + patientId
+        + "&started=ge" + since + "&_sort=-started&_count=100";
+      var reportQuery = "DiagnosticReport?patient=" + patientId
+        + "&category=RAD&date=ge" + since + "&_sort=-date&_count=100";
+
+      function readBundle(query) {
+        return client.request(query).then(function (bundle) {
+          return {
+            resources: bundle && Array.isArray(bundle.entry)
+              ? bundle.entry.map(function (entry) { return entry.resource; }).filter(Boolean)
+              : [],
+            failed: false
+          };
+        }).catch(function () {
+          return { resources: [], failed: true };
+        });
+      }
+
+      return Promise.all([readBundle(imagingQuery), readBundle(reportQuery)])
+        .then(function (results) {
+          return {
+            studies: results[0].resources,
+            reports: results[1].resources,
+            failed: results[0].failed && results[1].failed,
+            partialFailure: results[0].failed !== results[1].failed
+          };
+        });
+    }
+
+    // Calculates the date exactly 12 calendar months ago for FHIR date searches.
+    // The student sees only imaging activity from the most recent 12 months.
+    function dateTwelveMonthsAgo() {
+      var date = new Date();
+      date.setFullYear(date.getFullYear() - 1);
+      return date.getFullYear() + "-" + String(date.getMonth() + 1).padStart(2, "0")
+        + "-" + String(date.getDate()).padStart(2, "0");
+    }
+
+    // Displays completed imaging studies and final radiology reports with dates.
+    // Shows "no studies found" only when both imaging searches succeed and are empty.
+    function showImaging(data) {
+      var section = document.getElementById("imaging-section");
+      var loading = document.getElementById("imaging-loading");
+      var empty = document.getElementById("imaging-empty");
+      var error = document.getElementById("imaging-error");
+      var list = document.getElementById("imaging-list");
+      section.hidden = false;
+      loading.hidden = true;
+
+      if (data.failed) {
+        error.textContent = "Imaging studies could not be loaded from the sandbox.";
+        error.hidden = false;
+        return;
+      }
+      if (data.partialFailure) {
+        error.textContent = "Some imaging records could not be loaded from the sandbox.";
+        error.hidden = false;
+      }
+
+      var completedStudies = data.studies.filter(function (study) {
+        return study.status !== "cancelled" && study.status !== "entered-in-error"
+          && study.status !== "registered";
+      });
+      var completedReports = data.reports.filter(function (report) {
+        return ["final", "amended", "corrected"].indexOf(report.status) !== -1;
+      });
+
+      completedStudies.forEach(function (study) {
+        var date = study.started || "";
+        var modalities = Array.isArray(study.modality)
+          ? study.modality.map(function (item) {
+              return item.display || item.code || "";
+            }).filter(Boolean).join(", ") : "";
+        var title = study.description || modalities || "Imaging study";
+        addImagingItem(list, title, date, study.status || "Status not recorded");
+      });
+
+      completedReports.forEach(function (report) {
+        var code = report.code || {};
+        var title = code.text || (Array.isArray(code.coding) && code.coding[0]
+          ? code.coding[0].display || code.coding[0].code : "") || "Radiology report";
+        var conclusion = report.conclusion || "";
+        addImagingItem(list, title, report.effectiveDateTime || report.issued || "",
+          conclusion || "Final report");
+      });
+
+      if (!completedStudies.length && !completedReports.length && !data.partialFailure) {
+        empty.hidden = false;
+      }
+    }
+
+    // Adds an imaging study or report to the page using safe text nodes.
+    // The student sees the study name, completion/report detail, and date.
+    function addImagingItem(list, title, dateValue, detail) {
+      var item = document.createElement("div");
+      item.className = "imaging-item";
+      var heading = document.createElement("dt");
+      heading.textContent = title;
+      var description = document.createElement("dd");
+      description.textContent = detail;
+      if (dateValue) {
+        var date = document.createElement("time");
+        date.dateTime = dateValue;
+        date.textContent = displayDate(dateValue);
+        description.appendChild(document.createElement("br"));
+        description.appendChild(date);
+      }
+      item.appendChild(heading);
+      item.appendChild(description);
+      list.appendChild(item);
     }
 
     // Checks the Observation.code and component.code codings for a LOINC code;
