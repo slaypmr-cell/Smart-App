@@ -47,77 +47,147 @@
     <section class="panel" aria-labelledby="results-heading">
       <h2 id="results-heading">Selected results</h2>
       <dl id="results-list" class="results"></dl>
+      <div id="shared-sections"></div>
       <p id="no-data" class="muted" hidden>No results were selected for sharing.</p>
     </section>
     <section class="panel" aria-labelledby="qr-heading">
       <h2 id="qr-heading">Scan to view these results</h2>
       <div id="qr-code" role="img" aria-label="QR code linking to these selected results"></div>
       <p id="qr-error" class="warning" role="alert" hidden>The QR code could not be generated. Please check your internet connection and reload this page.</p>
-      <p class="muted">This code and its link show only the results selected by the patient. Anyone with the code or link can view them.</p>
+      <p class="muted">This code and its link contain the selected patient information. Anyone with the code or link can view it. The data is embedded in the URL; it is not uploaded to a separate storage service.</p>
     </section>
     <p><a href="./index.html">Return to the patient record</a></p>
   </main>
   <script>
-    // Reads the selected result values from this page's link; only known result
-    // names are accepted so the student sees a small, predictable set of fields.
-    function readSharedResults() {
-      var raw = new URLSearchParams(location.search).get("data");
-      if (!raw) return {};
+    // Decodes the compressed, self-contained payload carried in the QR URL.
+    function base64UrlDecode(value) {
+      var base64 = value.replace(/-/g, "+").replace(/_/g, "/");
+      while (base64.length % 4) base64 += "=";
+      var binary = atob(base64);
+      var bytes = new Uint8Array(binary.length);
+      for (var i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+      return bytes;
+    }
+
+    async function readSharedResults() {
+      var params = new URLSearchParams(location.search);
+      var encoded = params.get("payload");
+      if (!encoded) {
+        // Backward compatibility with older QR links containing selected summary results.
+        var legacy = params.get("data");
+        if (!legacy) return {};
+        try { return JSON.parse(legacy); } catch (error) { return {}; }
+      }
       try {
-        var parsed = JSON.parse(raw);
-        var allowed = ["height", "bloodPressure", "hdl", "ldl"];
-        var safe = {};
-        allowed.forEach(function (key) {
-          var item = parsed && parsed[key];
-          if (item && typeof item.value === "string") {
-            safe[key] = {
-              value: item.value.slice(0, 100),
-              date: typeof item.date === "string" ? item.date.slice(0, 40) : ""
-            };
-          }
-        });
-        return safe;
+        var format = encoded.slice(0, 2);
+        var bytes = base64UrlDecode(encoded.slice(2));
+        var json;
+        if (format === "g.") {
+          if (typeof DecompressionStream !== "function") throw new Error("GZIP decoding is unavailable");
+          var stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+          json = await new Response(stream).text();
+        } else if (format === "j.") {
+          json = new TextDecoder().decode(bytes);
+        } else {
+          throw new Error("Unknown share payload format");
+        }
+        var parsed = JSON.parse(json);
+        return parsed && typeof parsed === "object" ? parsed : {};
       } catch (error) {
+        document.getElementById("no-data").textContent = "The shared data could not be decoded in this browser.";
         return {};
       }
     }
 
-    // Displays only selected results and their dates as plain text; the person
-    // scanning the QR code sees no patient identity or unselected measurements.
-    function displaySharedResults(results) {
-      var labels = {
-        height: "Height",
-        bloodPressure: "Blood pressure",
-        hdl: "HDL",
-        ldl: "LDL"
-      };
-      var list = document.getElementById("results-list");
-      Object.keys(labels).forEach(function (key) {
-        if (!results[key]) return;
-        var row = document.createElement("div");
-        row.className = "result";
-        var label = document.createElement("dt");
-        label.textContent = labels[key];
-        var value = document.createElement("dd");
-        value.textContent = results[key].value;
-        if (results[key].date) {
-          var time = document.createElement("time");
-          time.dateTime = results[key].date;
-          var parsed = new Date(results[key].date);
-          time.textContent = isNaN(parsed.getTime())
-            ? results[key].date : parsed.toLocaleDateString();
-          value.appendChild(document.createElement("br"));
-          value.appendChild(time);
-        }
-        row.appendChild(label);
-        row.appendChild(value);
-        list.appendChild(row);
-      });
-      document.getElementById("no-data").hidden = Object.keys(results).length > 0;
+    function addText(parent, tag, value) {
+      var node = document.createElement(tag);
+      node.textContent = value === null || value === undefined || value === "" ? "Not recorded" : String(value);
+      parent.appendChild(node);
+      return node;
     }
 
-    // Creates a QR code for this exact share-page URL; scanning it opens this
-    // read-only page with the same selected results on a phone or other device.
+    function displaySummary(summary) {
+      var labels = { height: "Height", bloodPressure: "Blood pressure", hdl: "HDL", ldl: "LDL" };
+      var list = document.getElementById("results-list");
+      Object.keys(labels).forEach(function (key) {
+        var item = summary && summary[key];
+        if (!item) return;
+        var row = document.createElement("div");
+        row.className = "result";
+        addText(row, "dt", labels[key]);
+        var value = addText(row, "dd", item.value || "Not recorded");
+        if (item.date) addText(value, "time", item.date);
+        list.appendChild(row);
+      });
+    }
+
+    // All values are inserted as text, never interpreted as HTML.
+    function displayCollection(title, records, fields) {
+      if (!Array.isArray(records) || !records.length) return;
+      var panel = document.createElement("section");
+      panel.className = "panel";
+      addText(panel, "h2", title);
+      records.forEach(function (record) {
+        var row = document.createElement("div");
+        row.className = "result";
+        var content = document.createElement("div");
+        content.style.width = "100%";
+        fields.forEach(function (field) {
+          var value = record && record[field.key];
+          if (Array.isArray(value)) value = value.join(", ");
+          if (value && typeof value === "object") value = JSON.stringify(value);
+          var line = document.createElement("p");
+          line.style.margin = "0.25rem 0";
+          var label = document.createElement("strong");
+          label.textContent = field.label + ": ";
+          line.appendChild(label);
+          line.appendChild(document.createTextNode(value === undefined || value === null || value === "" ? "Not recorded" : String(value)));
+          content.appendChild(line);
+        });
+        row.appendChild(content);
+        panel.appendChild(row);
+      });
+      document.getElementById("shared-sections").appendChild(panel);
+    }
+
+    function displaySharedResults(results) {
+      var summary = results.summary || {};
+      if (!Object.keys(summary).length && ["height", "bloodPressure", "hdl", "ldl"].some(function (key) { return results[key]; })) {
+        summary = results;
+      }
+      displaySummary(summary);
+      displayCollection("All laboratory results (last 12 months)", results.labs, [
+        { key: "name", label: "Test" }, { key: "value", label: "Result" },
+        { key: "date", label: "Date" }, { key: "status", label: "Status" },
+        { key: "interpretation", label: "Interpretation" }, { key: "referenceRange", label: "Reference range" }
+      ]);
+      displayCollection("Imaging studies and radiology reports (last 12 months)", results.imaging, [
+        { key: "type", label: "Record type" }, { key: "name", label: "Study/report" },
+        { key: "date", label: "Date" }, { key: "detail", label: "Details" }
+      ]);
+      displayCollection("Medication prescriptions and dispenses", results.medications, [
+        { key: "name", label: "Medication" }, { key: "snomed", label: "SNOMED CT" },
+        { key: "type", label: "Record" }, { key: "fillDate", label: "Fill date" },
+        { key: "prescriptionDate", label: "Prescription date" }, { key: "status", label: "Status" },
+        { key: "scheduleAssessment", label: "Schedule comparison" }
+      ]);
+      displayCollection("Physicians (last 36 months)", results.physicians, [
+        { key: "name", label: "Physician" }, { key: "specialty", label: "Specialty" },
+        { key: "contact", label: "Contact" }, { key: "encounterDates", label: "Encounter dates" }
+      ]);
+      displayCollection("Hospitalizations (last 12 months)", results.hospitalizations, [
+        { key: "facility", label: "Hospital/facility" }, { key: "admission", label: "Admission" },
+        { key: "discharge", label: "Discharge" }, { key: "status", label: "Status" },
+        { key: "admissionSource", label: "Admission source" },
+        { key: "dischargeDisposition", label: "Discharge disposition" }, { key: "type", label: "Type" }
+      ]);
+      var hasData = Object.keys(summary).length || ["labs", "imaging", "medications", "physicians", "hospitalizations"].some(function (key) {
+        return Array.isArray(results[key]) && results[key].length;
+      });
+      document.getElementById("no-data").hidden = !!hasData;
+      document.getElementById("results-heading").textContent = "Shared patient information";
+    }
+
     function generateQrCode() {
       if (typeof QRCode !== "function") {
         document.getElementById("qr-error").hidden = false;
@@ -127,13 +197,13 @@
         text: location.href,
         width: 240,
         height: 240,
-        correctLevel: QRCode.CorrectLevel.M
+        correctLevel: QRCode.CorrectLevel.L
       });
     }
 
-    var sharedResults = readSharedResults();
-    displaySharedResults(sharedResults);
-    if (Object.keys(sharedResults).length) generateQrCode();
-  </script>
-</body>
+    readSharedResults().then(function (results) {
+      displaySharedResults(results);
+      if (document.getElementById("no-data").hidden) generateQrCode();
+    });
+  </script></body>
 </html>
