@@ -304,6 +304,7 @@
       document.getElementById("loading").hidden = true;
       document.getElementById("recent-results").hidden = false;
       var hasAny = observations.length > 0;
+      document.getElementById("share-button-wrap").hidden = !hasAny;
       document.getElementById("empty-state").hidden = hasAny;
       document.getElementById("results-list").hidden = !hasAny;
       if (!hasAny) return;
