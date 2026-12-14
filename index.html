@@ -31,6 +31,12 @@
     .result time { display: block; margin-top: 0.15rem; color: #536270; font-size: 0.85rem; font-weight: 400; }
     .muted { color: #465563; }
     .error { padding: 0.8rem 1rem; border-left: 4px solid #9b2c2c; background: #fff; color: #762323; }
+    .share-controls { margin-top: 1rem; }
+    .share-options { display: grid; gap: 0.75rem; margin: 1rem 0; }
+    .share-options label { display: flex; align-items: center; gap: 0.65rem; }
+    .action-button { border: 0; border-radius: 0.5rem; padding: 0.7rem 1rem; background: #075a9e; color: #fff; font: inherit; font-weight: 650; cursor: pointer; }
+    .action-button:hover { background: #064779; }
+    .action-button:focus-visible { outline: 3px solid #155eef; outline-offset: 3px; }
     a { color: #075a9e; text-underline-offset: 0.15em; }
     a:focus-visible { outline: 3px solid #155eef; outline-offset: 3px; }
     [hidden] { display: none !important; }
@@ -79,11 +85,29 @@
       </dl>
     </section>
 
+    <p id="share-button-wrap" class="share-controls" hidden><button type="button" id="open-share-picker" class="action-button">Generate QR Code</button></p>
+
+    <section id="share-picker" class="panel share-controls" aria-labelledby="share-title" hidden>
+      <h2 id="share-title">Choose what to share</h2>
+      <p class="muted">Select the results you want someone with the QR code to see.</p>
+      <div class="share-options">
+        <label><input type="checkbox" name="share-point" value="height" checked> Height</label>
+        <label><input type="checkbox" name="share-point" value="bloodPressure" checked> Blood pressure</label>
+        <label><input type="checkbox" name="share-point" value="hdl" checked> HDL</label>
+        <label><input type="checkbox" name="share-point" value="ldl" checked> LDL</label>
+      </div>
+      <p id="share-warning" class="error" role="alert" hidden>Please select at least one result to share.</p>
+      <button type="button" id="generate-share" class="action-button">Generate</button>
+      <button type="button" id="cancel-share" class="action-button">Cancel</button>
+      <p class="muted">Anyone who scans the code or has its link can view the selected information.</p>
+    </section>
+
     <p id="sign-out-wrap" hidden><a href="./" id="sign-out">Sign out</a></p>
   </main>
   <script>
     var params = new URLSearchParams(location.search);
     var cameBackFromAuth = params.has("code") || params.has("error") || params.has("state");
+    var latestShareResults = {};
 
     // ready() restores the authorized SMART session; Patient.read() requests
     // only the signed-in patient's Patient resource and reads its identity fields.
@@ -117,6 +141,35 @@
       event.preventDefault();
       sessionStorage.clear();
       location.href = "./";
+    });
+
+    // Opens the sharing choices after the patient has selected the QR workflow.
+    document.getElementById("open-share-picker").addEventListener("click", function () {
+      document.getElementById("share-picker").hidden = false;
+      document.getElementById("share-warning").hidden = true;
+    });
+
+    // Closes the sharing choices without changing or sending any patient data.
+    document.getElementById("cancel-share").addEventListener("click", function () {
+      document.getElementById("share-picker").hidden = true;
+    });
+
+    // Builds a link containing only checked result values and opens the share page.
+    // The student should see a separate screen with exactly the selected data points.
+    document.getElementById("generate-share").addEventListener("click", function () {
+      var selected = Array.from(document.querySelectorAll('input[name="share-point"]:checked'))
+        .map(function (input) { return input.value; });
+      if (!selected.length) {
+        document.getElementById("share-warning").hidden = false;
+        return;
+      }
+      var payload = {};
+      selected.forEach(function (key) {
+        if (latestShareResults[key]) payload[key] = latestShareResults[key];
+      });
+      var shareUrl = new URL("share.html", location.href);
+      shareUrl.searchParams.set("data", encodeURIComponent(JSON.stringify(payload)));
+      window.open(shareUrl.toString(), "_blank", "noopener");
     });
 
     // Displays Patient identity fields; name is a repeating list and its parts
@@ -255,10 +308,16 @@
       document.getElementById("results-list").hidden = !hasAny;
       if (!hasAny) return;
 
-      renderResult("height-value", quantityResult(mostRecentForCode(observations, "8302-2"), 2));
-      renderResult("blood-pressure-value", bloodPressureResult(observations));
-      renderResult("hdl-value", quantityResult(mostRecentForCode(observations, "2085-9"), 0));
-      renderResult("ldl-value", quantityResult(mostRecentForCode(observations, "13457-7"), 0));
+      latestShareResults = {
+        height: quantityResult(mostRecentForCode(observations, "8302-2"), 2),
+        bloodPressure: bloodPressureResult(observations),
+        hdl: quantityResult(mostRecentForCode(observations, "2085-9"), 0),
+        ldl: quantityResult(mostRecentForCode(observations, "13457-7"), 0)
+      };
+      renderResult("height-value", latestShareResults.height);
+      renderResult("blood-pressure-value", latestShareResults.bloodPressure);
+      renderResult("hdl-value", latestShareResults.hdl);
+      renderResult("ldl-value", latestShareResults.ldl);
     }
 
     // Shows a plain-language error while leaving the patient's identity visible.
