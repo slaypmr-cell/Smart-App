@@ -34,6 +34,12 @@
     .imaging-item:last-child { border-bottom: 0; padding-bottom: 0; }
     .imaging-item dt { color: #17212b; }
     .imaging-item dd { margin-top: 0.2rem; color: #b42318; font-weight: 600; }
+    .medication-list { display: grid; gap: 0.75rem; margin: 0; }
+    .medication-item { padding: 0.85rem 0; border-bottom: 1px solid #e5eaf0; }
+    .medication-item:last-child { border-bottom: 0; padding-bottom: 0; }
+    .medication-item dt { color: #17212b; }
+    .medication-item dd { margin-top: 0.2rem; color: #b42318; font-weight: 600; }
+    .medication-item small { display: block; color: #536270; font-weight: 400; }
     .muted { color: #465563; }
     .error { padding: 0.8rem 1rem; border-left: 4px solid #9b2c2c; background: #fff; color: #762323; }
     .share-controls { margin-top: 1rem; }
@@ -98,6 +104,16 @@
       <dl id="imaging-list" class="imaging-list"></dl>
     </section>
 
+    <section id="medication-section" class="panel" aria-labelledby="medication-title" hidden>
+      <h2 id="medication-title">Schedule I and II medication comparison</h2>
+      <p class="muted">Medication records are compared by medication name and ingredient against a limited reference list based on DEA Schedule I and II examples. A potential match is not a legal determination. Confirm the exact ingredient, formulation, strength, and current federal/state rules.</p>
+      <p id="medication-loading" class="muted" role="status">Loading medication records…</p>
+      <p id="medication-empty" class="muted" hidden>No medication prescriptions or completed dispenses found.</p>
+      <p id="medication-error" class="error" role="alert" hidden>Medication records could not be loaded.</p>
+      <div id="medication-list" class="medication-list"></div>
+      <p class="muted"><a href="https://www.deadiversion.usdoj.gov/schedules/schedules.html" target="_blank" rel="noopener noreferrer">DEA Controlled Substance Schedules</a> · <a href="https://www.govinfo.gov/content/pkg/CFR-2025-title21-vol9/xhtml/CFR-2025-title21-vol9-part1308.html" target="_blank" rel="noopener noreferrer">21 CFR Part 1308</a></p>
+    </section>
+
     <p id="share-button-wrap" class="share-controls" hidden><button type="button" id="open-share-picker" class="action-button">Generate QR Code</button></p>
 
     <section id="share-picker" class="panel share-controls" aria-labelledby="share-title" hidden>
@@ -126,20 +142,23 @@
     // only the signed-in patient's Patient resource and reads its identity fields.
     FHIR.oauth2.ready()
       .then(function (client) {
+        window.smartClient = client;
         return client.patient.read().then(function (patient) {
           showPatient(patient);
           document.getElementById("loading").hidden = false;
           return Promise.all([
             loadObservations(client, patient),
-            loadImaging(client, patient)
+            loadImaging(client, patient),
+            loadMedications(client, patient)
           ]).then(function (results) {
-            return { observations: results[0], imaging: results[1] };
+            return { observations: results[0], imaging: results[1], medications: results[2] };
           });
         });
       })
       .then(function (results) {
         showObservations(results.observations);
         showImaging(results.imaging);
+        showMedications(results.medications);
       })
       .catch(function (error) {
         document.getElementById("loading").hidden = true;
@@ -249,6 +268,205 @@
             partialFailure: results[0].failed !== results[1].failed
           };
         });
+    }
+
+    // Reads the signed-in patient's prescriptions and dispense records. Dispense
+    // records provide the actual handover/fill date when the source supplies it.
+    function loadMedications(client, patient) {
+      var patientId = encodeURIComponent(patient.id);
+      var dispenseQuery = "MedicationDispense?patient=" + patientId
+        + "&_sort=-whenhandedover&_count=100";
+      var requestQuery = "MedicationRequest?patient=" + patientId
+        + "&_sort=-authoredon&_count=100";
+
+      function readBundle(query) {
+        return client.request(query).then(function (bundle) {
+          return {
+            resources: bundle && Array.isArray(bundle.entry)
+              ? bundle.entry.map(function (entry) { return entry.resource; }).filter(Boolean)
+              : [],
+            failed: false
+          };
+        }).catch(function () {
+          return { resources: [], failed: true };
+        });
+      }
+
+      return Promise.all([readBundle(dispenseQuery), readBundle(requestQuery)])
+        .then(function (results) {
+          return {
+            dispenses: results[0].resources,
+            requests: results[1].resources,
+            failed: results[0].failed && results[1].failed,
+            partialFailure: results[0].failed !== results[1].failed
+          };
+        });
+    }
+
+    // Resolves CodeableConcept medication names and referenced Medication resources.
+    // Keeps SNOMED CT identifiers when present so the comparison is auditable.
+    function medicationConcept(client, resource) {
+      var concept = resource.medicationCodeableConcept || null;
+      var reference = resource.medicationReference || null;
+      if (concept) return Promise.resolve(concept);
+      if (!reference || !reference.reference) return Promise.resolve({});
+      return client.request(reference.reference).then(function (medication) {
+        return medication.code || {};
+      }).catch(function () {
+        return { text: reference.display || "Medication reference could not be resolved" };
+      });
+    }
+
+    // Curated name/ingredient candidates from DEA Schedule I and II listings.
+    // These are deliberately potential-match terms, not a complete legal database.
+    var controlledSubstanceCandidates = [
+      { schedule: "I", names: ["heroin", "lysergic acid diethylamide", "lsd", "marijuana", "cannabis", "tetrahydrocannabinol", "thc", "peyote", "mescaline", "methaqualone", "mdma", "ecstasy", "3,4-methylenedioxymethamphetamine", "psilocybin"] },
+      { schedule: "II", names: ["amphetamine", "dextroamphetamine", "mixed amphetamine salts", "lisdexamfetamine", "methylphenidate", "dexmethylphenidate", "methamphetamine", "morphine", "oxycodone", "hydrocodone", "hydromorphone", "oxymorphone", "fentanyl", "methadone", "meperidine", "pethidine", "codeine", "tapentadol", "cocaine", "pentobarbital", "amobarbital", "secobarbital"] }
+    ];
+
+    // Matches normalized medication display text to known candidate terms.
+    // Nonmatches are "not identified", never proof that a drug is unscheduled.
+    function classifyMedication(concept) {
+      var codings = concept && Array.isArray(concept.coding) ? concept.coding : [];
+      var displays = codings.map(function (coding) {
+        return [coding.display, coding.code].filter(Boolean).join(" ");
+      });
+      var label = concept && (concept.text || "");
+      var searchable = (label + " " + displays.join(" ")).toLowerCase()
+        .replace(/[^a-z0-9]+/g, " ").trim();
+      for (var i = 0; i < controlledSubstanceCandidates.length; i += 1) {
+        var group = controlledSubstanceCandidates[i];
+        for (var j = 0; j < group.names.length; j += 1) {
+          var term = group.names[j].toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+          if (term && (" " + searchable + " ").indexOf(" " + term + " ") !== -1) {
+            return { schedule: group.schedule, matchedTerm: group.names[j] };
+          }
+        }
+      }
+      return { schedule: "", matchedTerm: "" };
+    }
+
+    // Extracts a human-readable name and any SNOMED CT concept identifier.
+    function medicationDetails(concept) {
+      var codings = concept && Array.isArray(concept.coding) ? concept.coding : [];
+      var snomed = codings.filter(function (coding) {
+        return coding.system === "http://snomed.info/sct"
+          || coding.system === "https://snomed.info/sct";
+      })[0];
+      var name = concept && concept.text;
+      if (!name && codings.length) {
+        name = codings.filter(function (coding) { return coding.display; })[0];
+        name = name && name.display;
+      }
+      return {
+        name: name || "Medication name not recorded",
+        snomed: snomed ? snomed.code : ""
+      };
+    }
+
+    // Displays dispenses with actual fill dates first, then prescriptions that
+    // have no matching dispense entry. Potential Schedule I and II matches are
+    // visually distinguished; other names remain unclassified.
+    function showMedications(data) {
+      var section = document.getElementById("medication-section");
+      var loading = document.getElementById("medication-loading");
+      var empty = document.getElementById("medication-empty");
+      var error = document.getElementById("medication-error");
+      var list = document.getElementById("medication-list");
+      section.hidden = false;
+      loading.hidden = true;
+
+      if (data.failed) {
+        error.textContent = "Medication records could not be loaded. Confirm the app has MedicationRequest.read and MedicationDispense.read access, then sign in again.";
+        error.hidden = false;
+        return;
+      }
+      if (data.partialFailure) {
+        error.textContent = "Some medication records could not be loaded. The records below may be incomplete.";
+        error.hidden = false;
+      }
+
+      var items = [];
+      var represented = {};
+      var dispensePromises = data.dispenses.filter(function (dispense) {
+        return dispense.status === "completed";
+      }).map(function (dispense) {
+        return medicationConcept(window.smartClient, dispense).then(function (concept) {
+          var details = medicationDetails(concept);
+          var key = details.name.toLowerCase();
+          represented[key] = true;
+          items.push({
+            name: details.name,
+            snomed: details.snomed,
+            fillDate: dispense.whenHandedOver || "",
+            type: "Dispensed",
+            status: dispense.status
+          });
+        });
+      });
+
+      Promise.all(dispensePromises).then(function () {
+        var requestPromises = data.requests.filter(function (request) {
+          return ["cancelled", "entered-in-error", "stopped", "draft"].indexOf(request.status) === -1;
+        }).map(function (request) {
+          return medicationConcept(window.smartClient, request).then(function (concept) {
+            var details = medicationDetails(concept);
+            var key = details.name.toLowerCase();
+            if (!represented[key]) {
+              items.push({
+                name: details.name,
+                snomed: details.snomed,
+                fillDate: "",
+                authoredOn: request.authoredOn || "",
+                type: "Prescription",
+                status: request.status || "Status not recorded"
+              });
+            }
+          });
+        });
+        return Promise.all(requestPromises);
+      }).then(function () {
+        if (!items.length) {
+          if (!data.partialFailure) empty.hidden = false;
+          return;
+        }
+        items.sort(function (a, b) {
+          return (b.fillDate || b.authoredOn || "").localeCompare(a.fillDate || a.authoredOn || "");
+        });
+        items.forEach(function (item) {
+          var concept = { text: item.name };
+          var classification = classifyMedication(concept);
+          addMedicationItem(list, item, classification);
+        });
+      }).catch(function () {
+        error.textContent = "Medication details could not be resolved completely.";
+        error.hidden = false;
+      });
+    }
+
+    // Adds a medication entry with schedule assessment, SNOMED code, and date.
+    function addMedicationItem(list, item, classification) {
+      var wrapper = document.createElement("div");
+      wrapper.className = "medication-item";
+      var heading = document.createElement("dt");
+      heading.textContent = item.name;
+      var detail = document.createElement("dd");
+      var scheduleText = classification.schedule
+        ? "Potential Schedule " + classification.schedule + " match — verify exact formulation"
+        : "No Schedule I/II match identified in the comparison list";
+      detail.textContent = scheduleText;
+      var meta = document.createElement("small");
+      var dateText = item.fillDate
+        ? "Fill date: " + displayDate(item.fillDate)
+        : item.authoredOn
+          ? "Prescription date: " + displayDate(item.authoredOn) + " (fill date not available)"
+          : "Fill date not recorded";
+      meta.textContent = item.type + " · " + dateText + " · Status: " + item.status
+        + (item.snomed ? " · SNOMED CT: " + item.snomed : " · SNOMED CT code not supplied");
+      detail.appendChild(meta);
+      wrapper.appendChild(heading);
+      wrapper.appendChild(detail);
+      list.appendChild(wrapper);
     }
 
     // Calculates the date exactly 12 calendar months ago for FHIR date searches.
