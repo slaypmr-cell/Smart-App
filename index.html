@@ -144,6 +144,15 @@
       <p id="physician-error" class="error" role="alert" hidden>Physician information could not be loaded.</p>
       <dl id="physician-list" class="physician-list"></dl>
     </section>
+    <section id="hospitalization-section" class="panel" aria-labelledby="hospitalization-title" hidden>
+      <h2 id="hospitalization-title">Hospitalizations (last 12 months)</h2>
+      <p class="muted">Inpatient stays are identified from FHIR Encounter records. Facility and admission/discharge details appear only when supplied by the connected record.</p>
+      <p id="hospitalization-loading" class="muted" role="status">Loading hospitalizations…</p>
+      <p id="hospitalization-empty" class="muted" hidden>No inpatient hospitalizations found in the last 12 months.</p>
+      <p id="hospitalization-error" class="error" role="alert" hidden>Hospitalization records could not be loaded. Confirm Encounter read access and sign in again.</p>
+      <dl id="hospitalization-list" class="physician-list"></dl>
+    </section>
+
 
     <p id="share-button-wrap" class="share-controls" hidden><button type="button" id="open-share-picker" class="action-button">Generate QR Code</button></p>
 
@@ -182,9 +191,10 @@
             loadLabValues(client, patient),
             loadImaging(client, patient),
             loadMedications(client, patient),
-            loadPhysicians(client, patient)
+            loadPhysicians(client, patient),
+            loadHospitalizations(client, patient)
           ]).then(function (results) {
-            return { observations: results[0], labs: results[1], imaging: results[2], medications: results[3], physicians: results[4] };
+            return { observations: results[0], labs: results[1], imaging: results[2], medications: results[3], physicians: results[4], hospitalizations: results[5] };
           });
         });
       })
@@ -194,6 +204,7 @@
         showImaging(results.imaging);
         showMedications(results.medications);
         showPhysicians(results.physicians);
+        showHospitalizations(results.hospitalizations);
       })
       .catch(function (error) {
         document.getElementById("loading").hidden = true;
@@ -577,6 +588,94 @@
         });
       }).catch(function () {
         return { providers: [], failed: true };
+      });
+    }
+
+    // Finds inpatient Encounters in the preceding 12 months and resolves
+    // the serviceProvider Organization when the FHIR server exposes it.
+    function loadHospitalizations(client, patient) {
+      var since = dateTwelveMonthsAgo();
+      var query = "Encounter?patient=" + encodeURIComponent(patient.id)
+        + "&date=ge" + since + "&_sort=-date&_count=100";
+      return client.request(query, { pageLimit: 0 }).then(function (response) {
+        var bundles = Array.isArray(response) ? response : [response];
+        var encounters = [];
+        bundles.forEach(function (bundle) {
+          (bundle && Array.isArray(bundle.entry) ? bundle.entry : []).forEach(function (entry) {
+            var encounter = entry && entry.resource;
+            if (!encounter || encounter.resourceType !== "Encounter"
+              || encounter.status === "entered-in-error" || encounter.status === "cancelled") return;
+            var inpatient = (encounter.class && encounter.class.code === "IMP")
+              || (encounter.class && /inpatient/i.test(encounter.class.display || ""));
+            if (inpatient) encounters.push(encounter);
+          });
+        });
+        return Promise.all(encounters.map(function (encounter) {
+          var reference = encounter.serviceProvider && encounter.serviceProvider.reference;
+          if (!reference || !/^Organization\//.test(reference)) {
+            return Promise.resolve({ encounter: encounter, facility: encounter.serviceProvider && encounter.serviceProvider.display || "" });
+          }
+          return client.request(reference).then(function (organization) {
+            return { encounter: encounter, facility: organization.name || encounter.serviceProvider.display || "" };
+          }).catch(function () {
+            return { encounter: encounter, facility: encounter.serviceProvider.display || "" };
+          });
+        })).then(function (records) {
+          return { records: records, failed: false };
+        });
+      }).catch(function () {
+        return { records: [], failed: true };
+      });
+    }
+
+    function showHospitalizations(data) {
+      var section = document.getElementById("hospitalization-section");
+      var loading = document.getElementById("hospitalization-loading");
+      var empty = document.getElementById("hospitalization-empty");
+      var error = document.getElementById("hospitalization-error");
+      var list = document.getElementById("hospitalization-list");
+      section.hidden = false;
+      loading.hidden = true;
+      if (data.failed) {
+        error.hidden = false;
+        return;
+      }
+      if (!data.records.length) {
+        empty.hidden = false;
+        return;
+      }
+      data.records.sort(function (a, b) {
+        var ad = a.encounter.period && a.encounter.period.start || "";
+        var bd = b.encounter.period && b.encounter.period.start || "";
+        return bd.localeCompare(ad);
+      });
+      data.records.forEach(function (record) {
+        var encounter = record.encounter;
+        var period = encounter.period || {};
+        var item = document.createElement("div");
+        item.className = "physician-item";
+        var heading = document.createElement("dt");
+        heading.textContent = record.facility || "Hospital / facility not recorded";
+        var detail = document.createElement("dd");
+        var admission = period.start ? displayDate(period.start) : "Not recorded";
+        var discharge = period.end ? displayDate(period.end) : "Not recorded";
+        detail.textContent = "Admission: " + admission + " · Discharge: " + discharge;
+        var meta = document.createElement("small");
+        var extra = [];
+        if (encounter.status) extra.push("Status: " + encounter.status);
+        var hospitalization = encounter.hospitalization || {};
+        var admitSource = codeableConceptLabel(hospitalization.admitSource);
+        var disposition = codeableConceptLabel(hospitalization.dischargeDisposition);
+        if (admitSource) extra.push("Admission source: " + admitSource);
+        if (disposition) extra.push("Discharge disposition: " + disposition);
+        var type = (encounter.type || []).map(codeableConceptLabel).filter(Boolean);
+        if (type.length) extra.push("Type: " + type.join(", "));
+        meta.textContent = extra.join(" · ") || "No additional hospitalization details recorded";
+        detail.appendChild(document.createElement("br"));
+        detail.appendChild(meta);
+        item.appendChild(heading);
+        item.appendChild(detail);
+        list.appendChild(item);
       });
     }
 
