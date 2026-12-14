@@ -159,13 +159,16 @@
     <section id="share-picker" class="panel share-controls" aria-labelledby="share-title" hidden>
       <h2 id="share-title">Choose what to share</h2>
       <p class="muted">Select the results you want someone with the QR code to see.</p>
+      <p class="muted">All categories are selected by default. Shared information is copied into the QR link; anyone with the link can view it. Large records may exceed the capacity of a single QR code.</p>
       <div class="share-options">
-        <label><input type="checkbox" name="share-point" value="height" checked> Height</label>
-        <label><input type="checkbox" name="share-point" value="bloodPressure" checked> Blood pressure</label>
-        <label><input type="checkbox" name="share-point" value="hdl" checked> HDL</label>
-        <label><input type="checkbox" name="share-point" value="ldl" checked> LDL</label>
+        <label><input type="checkbox" name="share-point" value="summary" checked> Height, blood pressure, HDL, LDL</label>
+        <label><input type="checkbox" name="share-point" value="labs" checked> All laboratory results (last 12 months)</label>
+        <label><input type="checkbox" name="share-point" value="imaging" checked> Imaging studies and radiology reports (last 12 months)</label>
+        <label><input type="checkbox" name="share-point" value="medications" checked> Medication prescriptions and dispenses</label>
+        <label><input type="checkbox" name="share-point" value="physicians" checked> Physicians (last 36 months)</label>
+        <label><input type="checkbox" name="share-point" value="hospitalizations" checked> Hospitalizations (last 12 months)</label>
       </div>
-      <p id="share-warning" class="error" role="alert" hidden>Please select at least one result to share.</p>
+      <p id="share-warning" class="error" role="alert" hidden>Please select at least one category to share.</p>
       <button type="button" id="generate-share" class="action-button">Generate</button>
       <button type="button" id="cancel-share" class="action-button">Cancel</button>
       <p class="muted">Anyone who scans the code or has its link can view the selected information.</p>
@@ -238,23 +241,62 @@
       document.getElementById("share-picker").hidden = true;
     });
 
-    // Builds a link containing only checked result values and opens the share page.
-    // The student should see a separate screen with exactly the selected data points.
+    // Opens a new tab immediately, then compresses the selected data into its URL.
+    // The URL is self-contained: no patient data is uploaded to a separate server.
     document.getElementById("generate-share").addEventListener("click", function () {
       var selected = Array.from(document.querySelectorAll('input[name="share-point"]:checked'))
         .map(function (input) { return input.value; });
+      var warning = document.getElementById("share-warning");
       if (!selected.length) {
-        document.getElementById("share-warning").hidden = false;
+        warning.textContent = "Please select at least one category to share.";
+        warning.hidden = false;
         return;
       }
       var payload = {};
       selected.forEach(function (key) {
-        if (latestShareResults[key]) payload[key] = latestShareResults[key];
+        if (latestShareResults[key] !== undefined) payload[key] = latestShareResults[key];
       });
-      var shareUrl = new URL("share.html", location.href);
-      shareUrl.searchParams.set("data", JSON.stringify(payload));
-      window.open(shareUrl.toString(), "_blank", "noopener");
+      var tab = window.open("about:blank", "_blank");
+      if (!tab) {
+        warning.textContent = "Your browser blocked the share tab. Allow pop-ups and try again.";
+        warning.hidden = false;
+        return;
+      }
+      warning.hidden = true;
+      encodeSharePayload(payload).then(function (encoded) {
+        var shareUrl = new URL("share.html", location.href);
+        shareUrl.searchParams.set("payload", encoded);
+        if (shareUrl.toString().length > 2800) {
+          tab.close();
+          warning.textContent = "The selected records are too large for one QR code, even after compression. Select fewer categories and try again.";
+          warning.hidden = false;
+          return;
+        }
+        tab.location.href = shareUrl.toString();
+      }).catch(function () {
+        tab.close();
+        warning.textContent = "The share data could not be prepared in this browser.";
+        warning.hidden = false;
+      });
     });
+
+    // GZIP compression keeps a self-contained share URL as small as practical.
+    function encodeSharePayload(payload) {
+      var json = JSON.stringify(payload);
+      if (typeof CompressionStream !== "function") {
+        return Promise.resolve("j." + base64UrlEncode(new TextEncoder().encode(json)));
+      }
+      var stream = new Blob([json]).stream().pipeThrough(new CompressionStream("gzip"));
+      return new Response(stream).arrayBuffer().then(function (buffer) {
+        return "g." + base64UrlEncode(new Uint8Array(buffer));
+      });
+    }
+
+    function base64UrlEncode(bytes) {
+      var binary = "";
+      bytes.forEach(function (byte) { binary += String.fromCharCode(byte); });
+      return btoa(binary).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/g, "");
+    }
 
     // Displays Patient identity fields; name is a repeating list and its parts
     // may be missing. The student should see a safe fallback for missing fields.
@@ -375,6 +417,21 @@
         return date && date.slice(0, 10) >= since;
       });
 
+      latestShareResults.labs = recent.map(function (observation) {
+        return {
+          name: labObservationName(observation),
+          value: labObservationValue(observation),
+          date: labObservationDate(observation),
+          status: observation.status || "",
+          interpretation: (observation.interpretation || []).map(codeableConceptLabel).filter(Boolean),
+          referenceRange: (observation.referenceRange || []).map(function (range) {
+            if (range.text) return range.text;
+            var low = range.low && range.low.value !== undefined ? range.low.value : "";
+            var high = range.high && range.high.value !== undefined ? range.high.value : "";
+            return low !== "" || high !== "" ? String(low || "—") + " to " + String(high || "—") : "";
+          }).filter(Boolean)
+        };
+      });
       if (!recent.length) {
         empty.hidden = false;
         return;
@@ -640,6 +697,19 @@
         error.hidden = false;
         return;
       }
+      latestShareResults.hospitalizations = data.records.map(function (record) {
+        var encounter = record.encounter;
+        var stay = encounter.hospitalization || {};
+        return {
+          facility: record.facility || "Not recorded",
+          admission: encounter.period && encounter.period.start || "",
+          discharge: encounter.period && encounter.period.end || "",
+          status: encounter.status || "",
+          admissionSource: codeableConceptLabel(stay.admitSource),
+          dischargeDisposition: codeableConceptLabel(stay.dischargeDisposition),
+          type: (encounter.type || []).map(codeableConceptLabel).filter(Boolean)
+        };
+      });
       if (!data.records.length) {
         empty.hidden = false;
         return;
@@ -693,6 +763,29 @@
         error.hidden = false;
         return;
       }
+      latestShareResults.physicians = data.providers.map(function (provider) {
+        var practitioner = provider.practitioner || {};
+        var roles = provider.roles || [];
+        var specialties = [];
+        roles.forEach(function (role) { (role.specialty || []).forEach(function (concept) {
+          var label = codeableConceptLabel(concept); if (label && specialties.indexOf(label) === -1) specialties.push(label);
+        }); });
+        (practitioner.qualification || []).forEach(function (q) {
+          var label = codeableConceptLabel(q.code); if (label && specialties.indexOf(label) === -1) specialties.push(label);
+        });
+        var contacts = [];
+        [practitioner.telecom].concat(roles.map(function (role) { return role.telecom; })).forEach(function (entries) {
+          (entries || []).forEach(function (entry) { if (entry.value) contacts.push((entry.system || "contact") + ": " + entry.value); });
+        });
+        return {
+          name: formatPractitionerName(practitioner),
+          specialty: specialties,
+          contact: contacts,
+          encounterDates: (provider.encounters || []).map(function (encounter) {
+            return encounter.period && (encounter.period.start || encounter.period.end) || encounter.date || "";
+          }).filter(Boolean)
+        };
+      });
       if (!data.providers.length) {
         empty.hidden = false;
         return;
@@ -904,6 +997,9 @@
         items.sort(function (a, b) {
           return (b.fillDate || b.authoredOn || "").localeCompare(a.fillDate || a.authoredOn || "");
         });
+        latestShareResults.medications = items.map(function (item) {
+          return { name: item.name, snomed: item.snomed, type: item.type, fillDate: item.fillDate, prescriptionDate: item.authoredOn, status: item.status, scheduleAssessment: classifyMedication({ text: item.name }).schedule || "No potential match identified" };
+        });
         items.forEach(function (item) {
           var concept = { text: item.name };
           var classification = classifyMedication(concept);
@@ -977,6 +1073,12 @@
       var completedReports = data.reports.filter(function (report) {
         return ["final", "amended", "corrected"].indexOf(report.status) !== -1;
       });
+      latestShareResults.imaging = completedStudies.map(function (study) {
+        return { type: "Imaging study", name: study.description || (study.modality || []).map(function (m) { return m.display || m.code || ""; }).filter(Boolean).join(", ") || "Imaging study", date: study.started || "", detail: study.status || "" };
+      }).concat(completedReports.map(function (report) {
+        var code = report.code || {};
+        return { type: "Radiology report", name: code.text || (code.coding && code.coding[0] && (code.coding[0].display || code.coding[0].code)) || "Radiology report", date: report.effectiveDateTime || report.issued || "", detail: report.conclusion || report.status || "" };
+      }));
 
       completedStudies.forEach(function (study) {
         var date = study.started || "";
@@ -1134,7 +1236,7 @@
       document.getElementById("results-list").hidden = !hasAny;
       if (!hasAny) return;
 
-      latestShareResults = {
+      latestShareResults.summary = {
         height: quantityResult(mostRecentForCode(observations, "8302-2"), 2),
         bloodPressure: bloodPressureResult(observations),
         hdl: quantityResult(mostRecentForCode(observations, "2085-9"), 0),
