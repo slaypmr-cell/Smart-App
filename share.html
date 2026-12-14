@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f7fa">
+  <title>Shared patient results | SMART Patient App</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      color: #17212b;
+      background: #f5f7fa;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; line-height: 1.55; }
+    main { width: min(100% - 2rem, 42rem); margin: 0 auto; padding: 2rem 0 3rem; }
+    h1, h2 { color: #075a9e; }
+    h1 { margin: 0 0 1rem; font-size: clamp(1.7rem, 5vw, 2.2rem); line-height: 1.2; }
+    h2 { margin: 0 0 0.75rem; font-size: 1.2rem; }
+    .panel { margin: 1.25rem 0; padding: 1.25rem; background: #fff; border: 1px solid #d8e0e8; border-radius: 0.75rem; }
+    .results { display: grid; gap: 0.75rem; margin: 0; }
+    .result { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0.25rem 1rem; padding: 0.9rem 0; border-bottom: 1px solid #e5eaf0; }
+    .result:last-child { border-bottom: 0; }
+    dt { font-weight: 650; }
+    dd { margin: 0; color: #b42318; font-size: 1.05rem; font-weight: 650; text-align: right; }
+    time { display: block; margin-top: 0.15rem; color: #536270; font-size: 0.85rem; font-weight: 400; }
+    .muted { color: #465563; }
+    #qr-code { display: flex; justify-content: center; margin: 1rem auto; min-height: 1rem; }
+    #qr-code img, #qr-code canvas { max-width: 100%; height: auto; }
+    .warning { padding: 0.8rem 1rem; border-left: 4px solid #9b2c2c; background: #fff; color: #762323; }
+    a { color: #075a9e; text-underline-offset: 0.15em; }
+    a:focus-visible { outline: 3px solid #155eef; outline-offset: 3px; }
+    [hidden] { display: none !important; }
+    @media (max-width: 26rem) {
+      main { width: min(100% - 1.25rem, 42rem); padding-top: 1.25rem; }
+      .panel { padding: 1rem; }
+      .result { display: block; }
+      dd { margin-top: 0.2rem; text-align: left; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Shared patient results</h1>
+    <section class="panel" aria-labelledby="results-heading">
+      <h2 id="results-heading">Selected results</h2>
+      <dl id="results-list" class="results"></dl>
+      <p id="no-data" class="muted" hidden>No results were selected for sharing.</p>
+    </section>
+    <section class="panel" aria-labelledby="qr-heading">
+      <h2 id="qr-heading">Scan to view these results</h2>
+      <div id="qr-code" role="img" aria-label="QR code linking to these selected results"></div>
+      <p id="qr-error" class="warning" role="alert" hidden>The QR code could not be generated. Please check your internet connection and reload this page.</p>
+      <p class="muted">This code and its link show only the results selected by the patient. Anyone with the code or link can view them.</p>
+    </section>
+    <p><a href="./index.html">Return to the patient record</a></p>
+  </main>
+  <script>
+    // Reads the selected result values from this page's link; only known result
+    // names are accepted so the student sees a small, predictable set of fields.
+    function readSharedResults() {
+      var raw = new URLSearchParams(location.search).get("data");
+      if (!raw) return {};
+      try {
+        var parsed = JSON.parse(raw);
+        var allowed = ["height", "bloodPressure", "hdl", "ldl"];
+        var safe = {};
+        allowed.forEach(function (key) {
+          var item = parsed && parsed[key];
+          if (item && typeof item.value === "string") {
+            safe[key] = {
+              value: item.value.slice(0, 100),
+              date: typeof item.date === "string" ? item.date.slice(0, 40) : ""
+            };
+          }
+        });
+        return safe;
+      } catch (error) {
+        return {};
+      }
+    }
+
+    // Displays only selected results and their dates as plain text; the person
+    // scanning the QR code sees no patient identity or unselected measurements.
+    function displaySharedResults(results) {
+      var labels = {
+        height: "Height",
+        bloodPressure: "Blood pressure",
+        hdl: "HDL",
+        ldl: "LDL"
+      };
+      var list = document.getElementById("results-list");
+      Object.keys(labels).forEach(function (key) {
+        if (!results[key]) return;
+        var row = document.createElement("div");
+        row.className = "result";
+        var label = document.createElement("dt");
+        label.textContent = labels[key];
+        var value = document.createElement("dd");
+        value.textContent = results[key].value;
+        if (results[key].date) {
+          var time = document.createElement("time");
+          time.dateTime = results[key].date;
+          var parsed = new Date(results[key].date);
+          time.textContent = isNaN(parsed.getTime())
+            ? results[key].date : parsed.toLocaleDateString();
+          value.appendChild(document.createElement("br"));
+          value.appendChild(time);
+        }
+        row.appendChild(label);
+        row.appendChild(value);
+        list.appendChild(row);
+      });
+      document.getElementById("no-data").hidden = Object.keys(results).length > 0;
+    }
+
+    // Creates a QR code for this exact share-page URL; scanning it opens this
+    // read-only page with the same selected results on a phone or other device.
+    function generateQrCode() {
+      if (typeof QRCode !== "function") {
+        document.getElementById("qr-error").hidden = false;
+        return;
+      }
+      new QRCode(document.getElementById("qr-code"), {
+        text: location.href,
+        width: 240,
+        height: 240,
+        correctLevel: QRCode.CorrectLevel.M
+      });
+    }
+
+    var sharedResults = readSharedResults();
+    displaySharedResults(sharedResults);
+    if (Object.keys(sharedResults).length) generateQrCode();
+  </script>
+</body>
+</html>
