@@ -155,6 +155,23 @@
       if (!Object.keys(summary).length && ["height", "bloodPressure", "hdl", "ldl"].some(function (key) { return results[key]; })) {
         summary = results;
       }
+      if (results.patient) {
+        var patientPanel = document.createElement("section");
+        patientPanel.className = "panel";
+        addText(patientPanel, "h2", "Patient information");
+        var patientFields = [
+          ["Name", results.patient.name], ["Gender", results.patient.gender],
+          ["Date of birth", results.patient.birthDate], ["Age", results.patient.age]
+        ];
+        patientFields.forEach(function (field) {
+          var row = document.createElement("div");
+          row.className = "result";
+          addText(row, "dt", field[0]);
+          addText(row, "dd", field[1]);
+          patientPanel.appendChild(row);
+        });
+        document.getElementById("shared-sections").appendChild(patientPanel);
+      }
       displaySummary(summary);
       displayCollection("All laboratory results (last 12 months)", results.labs, [
         { key: "name", label: "Test" }, { key: "value", label: "Result" },
@@ -181,7 +198,7 @@
         { key: "admissionSource", label: "Admission source" },
         { key: "dischargeDisposition", label: "Discharge disposition" }, { key: "type", label: "Type" }
       ]);
-      var hasData = Object.keys(summary).length || ["labs", "imaging", "medications", "physicians", "hospitalizations"].some(function (key) {
+      var hasData = !!results.patient || Object.keys(summary).length || ["labs", "imaging", "medications", "physicians", "hospitalizations"].some(function (key) {
         return Array.isArray(results[key]) && results[key].length;
       });
       document.getElementById("no-data").hidden = !!hasData;
