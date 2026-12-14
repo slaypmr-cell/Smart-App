@@ -40,6 +40,13 @@
     .medication-item dt { color: #17212b; }
     .medication-item dd { margin-top: 0.2rem; color: #b42318; font-weight: 600; }
     .medication-item small { display: block; color: #536270; font-weight: 400; }
+    .lab-list { display: grid; gap: 0.65rem; margin: 0; }
+    .lab-item { padding: 0.8rem 0; border-bottom: 1px solid #e5eaf0; }
+    .lab-item:last-child { border-bottom: 0; padding-bottom: 0; }
+    .lab-item dt { color: #17212b; }
+    .lab-item dd { margin-top: 0.2rem; color: #b42318; font-weight: 650; }
+    .lab-item small { display: block; color: #536270; font-weight: 400; }
+
     .muted { color: #465563; }
     .error { padding: 0.8rem 1rem; border-left: 4px solid #9b2c2c; background: #fff; color: #762323; }
     .share-controls { margin-top: 1rem; }
@@ -96,6 +103,15 @@
       </dl>
     </section>
 
+    <section id="lab-section" class="panel" aria-labelledby="lab-title" hidden>
+      <h2 id="lab-title">All laboratory results (last 12 months)</h2>
+      <p class="muted">All laboratory-category Observation results available in the connected patient record during the last 12 months. Results are shown as recorded, including units and reference ranges when supplied.</p>
+      <p id="lab-loading" class="muted" role="status">Loading laboratory results…</p>
+      <p id="lab-empty" class="muted" hidden>No laboratory results found in the last 12 months.</p>
+      <p id="lab-error" class="error" role="alert" hidden>Laboratory results could not be loaded.</p>
+      <dl id="lab-list" class="lab-list"></dl>
+    </section>
+
     <section id="imaging-section" class="panel" aria-labelledby="imaging-title" hidden>
       <h2 id="imaging-title">Imaging studies (last 12 months)</h2>
       <p id="imaging-loading" class="muted" role="status">Loading imaging studies…</p>
@@ -148,15 +164,17 @@
           document.getElementById("loading").hidden = false;
           return Promise.all([
             loadObservations(client, patient),
+            loadLabValues(client, patient),
             loadImaging(client, patient),
             loadMedications(client, patient)
           ]).then(function (results) {
-            return { observations: results[0], imaging: results[1], medications: results[2] };
+            return { observations: results[0], labs: results[1], imaging: results[2], medications: results[3] };
           });
         });
       })
       .then(function (results) {
         showObservations(results.observations);
+        showLabValues(results.labs);
         showImaging(results.imaging);
         showMedications(results.medications);
       })
@@ -234,6 +252,185 @@
           ? bundle.entry.map(function (entry) { return entry.resource; }).filter(Boolean)
           : [];
       });
+    }
+
+    // Retrieves every page of laboratory-category Observations for this patient
+    // from the past 12 months; pageLimit: 0 follows all server-provided next links.
+    function loadLabValues(client, patient) {
+      var since = dateTwelveMonthsAgo();
+      var query = "Observation?patient=" + encodeURIComponent(patient.id)
+        + "&category=laboratory&date=ge" + since
+        + "&_sort=-date&_count=100";
+      return client.request(query, { pageLimit: 0 }).then(function (response) {
+        var bundles = Array.isArray(response) ? response : [response];
+        var resources = [];
+        bundles.forEach(function (bundle) {
+          if (bundle && Array.isArray(bundle.entry)) {
+            bundle.entry.forEach(function (entry) {
+              if (entry && entry.resource) resources.push(entry.resource);
+            });
+          }
+        });
+        return resources;
+      });
+    }
+
+    // Formats the Observation value[x] variants without discarding non-quantity
+    // results; values are displayed in the representation supplied by the FHIR server.
+    function labObservationValue(observation) {
+      if (observation.valueQuantity) {
+        var quantity = observation.valueQuantity;
+        var value = quantity.value === undefined || quantity.value === null
+          ? "" : String(quantity.value);
+        return value + (quantity.unit ? " " + quantity.unit : quantity.code && quantity.code !== quantity.unit
+          ? " " + quantity.code : "");
+      }
+      if (observation.valueString !== undefined) return String(observation.valueString);
+      if (observation.valueInteger !== undefined) return String(observation.valueInteger);
+      if (observation.valueDecimal !== undefined) return String(observation.valueDecimal);
+      if (observation.valueBoolean !== undefined) return observation.valueBoolean ? "Positive / true" : "Negative / false";
+      if (observation.valueCodeableConcept) {
+        var concept = observation.valueCodeableConcept;
+        return concept.text || (concept.coding || []).map(function (coding) {
+          return coding.display || coding.code || "";
+        }).filter(Boolean).join(", ") || "Value not recorded";
+      }
+      if (observation.valueRange) {
+        var range = observation.valueRange;
+        return (range.low ? String(range.low.value) : "—") + " to "
+          + (range.high ? String(range.high.value) : "—")
+          + ((range.low && range.low.unit) || (range.high && range.high.unit)
+            ? " " + ((range.low && range.low.unit) || (range.high && range.high.unit)) : "");
+      }
+      if (observation.valueRatio) {
+        var ratio = observation.valueRatio;
+        return (ratio.numerator ? ratio.numerator.value : "—") + " / "
+          + (ratio.denominator ? ratio.denominator.value : "—");
+      }
+      if (observation.valueSampledData) return "Sampled data recorded";
+      if (observation.dataAbsentReason) {
+        var absent = observation.dataAbsentReason;
+        return "No value: " + (absent.text || (absent.coding || []).map(function (coding) {
+          return coding.display || coding.code || "";
+        }).filter(Boolean).join(", ") || "reason not specified");
+      }
+      return "Value not recorded";
+    }
+
+    // Gets a readable test name and code from the Observation.code concept.
+    function labObservationName(observation) {
+      var concept = observation.code || {};
+      if (concept.text) return concept.text;
+      var coding = (concept.coding || []).filter(function (item) {
+        return item.display || item.code;
+      })[0];
+      return coding ? (coding.display || coding.code) : "Laboratory observation";
+    }
+
+    // Renders all returned lab observations, including panel components, dates,
+    // status, interpretation, and reference range when the source provides them.
+    function showLabValues(observations) {
+      var section = document.getElementById("lab-section");
+      var loading = document.getElementById("lab-loading");
+      var empty = document.getElementById("lab-empty");
+      var error = document.getElementById("lab-error");
+      var list = document.getElementById("lab-list");
+      section.hidden = false;
+      loading.hidden = true;
+
+      var since = dateTwelveMonthsAgo();
+      var recent = observations.filter(function (observation) {
+        if (observation.status === "entered-in-error" || observation.status === "cancelled") return false;
+        var date = observation.effectiveDateTime
+          || (observation.effectivePeriod && (observation.effectivePeriod.start || observation.effectivePeriod.end))
+          || observation.issued || "";
+        return date && date.slice(0, 10) >= since;
+      });
+
+      if (!recent.length) {
+        empty.hidden = false;
+        return;
+      }
+
+      recent.sort(function (a, b) {
+        return labObservationDate(b).localeCompare(labObservationDate(a));
+      });
+      recent.forEach(function (observation) {
+        var components = Array.isArray(observation.component) ? observation.component : [];
+        if (components.length) {
+          components.forEach(function (component) {
+            var combined = {
+              code: component.code,
+              valueQuantity: component.valueQuantity,
+              valueString: component.valueString,
+              valueInteger: component.valueInteger,
+              valueDecimal: component.valueDecimal,
+              valueBoolean: component.valueBoolean,
+              valueCodeableConcept: component.valueCodeableConcept,
+              valueRange: component.valueRange,
+              valueRatio: component.valueRatio,
+              dataAbsentReason: component.dataAbsentReason,
+              effectiveDateTime: observation.effectiveDateTime,
+              effectivePeriod: observation.effectivePeriod,
+              issued: observation.issued,
+              status: observation.status,
+              interpretation: observation.interpretation,
+              referenceRange: observation.referenceRange
+            };
+            addLabItem(list, combined, labObservationName(combined));
+          });
+        } else {
+          addLabItem(list, observation, labObservationName(observation));
+        }
+      });
+    }
+
+    // Returns the best available effective/issued date for a lab observation.
+    function labObservationDate(observation) {
+      return observation.effectiveDateTime
+        || (observation.effectivePeriod && (observation.effectivePeriod.start || observation.effectivePeriod.end))
+        || observation.issued || "";
+    }
+
+    // Adds one lab result safely using textContent, preserving the result value,
+    // units, date, status, interpretation, and normal range if available.
+    function addLabItem(list, observation, name) {
+      var item = document.createElement("div");
+      item.className = "lab-item";
+      var heading = document.createElement("dt");
+      heading.textContent = name;
+      var value = document.createElement("dd");
+      value.textContent = labObservationValue(observation);
+
+      var metadata = [];
+      var date = labObservationDate(observation);
+      if (date) metadata.push("Date: " + displayDate(date));
+      if (observation.status) metadata.push("Status: " + observation.status);
+      var interpretations = Array.isArray(observation.interpretation) ? observation.interpretation : [];
+      interpretations.forEach(function (entry) {
+        var label = entry.text || (entry.coding || []).map(function (coding) {
+          return coding.display || coding.code || "";
+        }).filter(Boolean).join(", ");
+        if (label) metadata.push("Interpretation: " + label);
+      });
+      var ranges = Array.isArray(observation.referenceRange) ? observation.referenceRange : [];
+      ranges.forEach(function (range) {
+        var low = range.low && range.low.value !== undefined
+          ? range.low.value + (range.low.unit ? " " + range.low.unit : "") : "";
+        var high = range.high && range.high.value !== undefined
+          ? range.high.value + (range.high.unit ? " " + range.high.unit : "") : "";
+        var text = range.text || (low || high ? "Reference range: " + (low || "—") + " to " + (high || "—") : "");
+        if (text) metadata.push(text);
+      });
+      if (metadata.length) {
+        var small = document.createElement("small");
+        small.textContent = metadata.join(" · ");
+        value.appendChild(document.createElement("br"));
+        value.appendChild(small);
+      }
+      item.appendChild(heading);
+      item.appendChild(value);
+      list.appendChild(item);
     }
 
     // Requests the signed-in patient's ImagingStudy and radiology DiagnosticReport
