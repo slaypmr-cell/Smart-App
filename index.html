@@ -295,7 +295,7 @@
     function base64UrlEncode(bytes) {
       var binary = "";
       bytes.forEach(function (byte) { binary += String.fromCharCode(byte); });
-      return btoa(binary).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/g, "");
+      return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
     }
 
     // Displays Patient identity fields; name is a repeating list and its parts
@@ -308,6 +308,12 @@
       document.getElementById("gender").textContent = patient.gender || "Not recorded";
       document.getElementById("birth-date").textContent = patient.birthDate || "Not recorded";
       document.getElementById("age").textContent = formatAge(patient.birthDate);
+      latestShareResults.patient = {
+        name: formatName(patient),
+        gender: patient.gender || "Not recorded",
+        birthDate: patient.birthDate || "Not recorded",
+        age: formatAge(patient.birthDate)
+      };
     }
 
     // Requests only Observation records for the authorized Patient id and the
@@ -417,20 +423,34 @@
         return date && date.slice(0, 10) >= since;
       });
 
-      latestShareResults.labs = recent.map(function (observation) {
-        return {
-          name: labObservationName(observation),
-          value: labObservationValue(observation),
-          date: labObservationDate(observation),
-          status: observation.status || "",
-          interpretation: (observation.interpretation || []).map(codeableConceptLabel).filter(Boolean),
-          referenceRange: (observation.referenceRange || []).map(function (range) {
-            if (range.text) return range.text;
-            var low = range.low && range.low.value !== undefined ? range.low.value : "";
-            var high = range.high && range.high.value !== undefined ? range.high.value : "";
-            return low !== "" || high !== "" ? String(low || "—") + " to " + String(high || "—") : "";
-          }).filter(Boolean)
-        };
+      latestShareResults.labs = [];
+      recent.forEach(function (observation) {
+        var components = Array.isArray(observation.component) ? observation.component : [];
+        var records = components.length ? components.map(function (component) {
+          return {
+            code: component.code, valueQuantity: component.valueQuantity,
+            valueString: component.valueString, valueInteger: component.valueInteger,
+            valueDecimal: component.valueDecimal, valueBoolean: component.valueBoolean,
+            valueCodeableConcept: component.valueCodeableConcept, valueRange: component.valueRange,
+            valueRatio: component.valueRatio, dataAbsentReason: component.dataAbsentReason,
+            effectiveDateTime: observation.effectiveDateTime, effectivePeriod: observation.effectivePeriod,
+            issued: observation.issued, status: observation.status,
+            interpretation: observation.interpretation, referenceRange: observation.referenceRange
+          };
+        }) : [observation];
+        records.forEach(function (record) {
+          latestShareResults.labs.push({
+            name: labObservationName(record), value: labObservationValue(record),
+            date: labObservationDate(record), status: record.status || "",
+            interpretation: (record.interpretation || []).map(codeableConceptLabel).filter(Boolean),
+            referenceRange: (record.referenceRange || []).map(function (range) {
+              if (range.text) return range.text;
+              var low = range.low && range.low.value !== undefined ? range.low.value : "";
+              var high = range.high && range.high.value !== undefined ? range.high.value : "";
+              return low !== "" || high !== "" ? String(low || "—") + " to " + String(high || "—") : "";
+            }).filter(Boolean)
+          });
+        });
       });
       if (!recent.length) {
         empty.hidden = false;
