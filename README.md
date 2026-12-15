@@ -1,22 +1,60 @@
 # SMART Patient App
 
-A patient-facing SMART on FHIR app for GitHub Pages. The patient opens the app, signs in against the SMART Health IT R4 sandbox, and the app reads their Patient resource.
+A read-only, patient-facing SMART on FHIR R4 app hosted on GitHub Pages. A patient signs in through the SMART launch flow, and the app reads data associated with that patient's FHIR record.
+
+## Patient data displayed
+
+After sign-in, the app displays the following information when it is available in the connected FHIR record:
+
+| Data section | What the app reads and displays | Look-back period |
+| --- | --- | --- |
+| Patient identity | Patient name, gender, birth date, and calculated age. | Current Patient resource |
+| Summary measurements | Height, blood pressure (systolic and diastolic), HDL cholesterol, and LDL cholesterol. | Most recent matching observations available |
+| Laboratory results | Laboratory-category Observation records, including test name, result/value, units when supplied, effective date, status, interpretation, and reference range. Panel components are displayed as individual results. | Last 12 months |
+| Imaging | ImagingStudy records and radiology DiagnosticReport records. Displays study/report details and dates, including report conclusions when available. | Last 12 months |
+| Schedule I and II medication matches | Medication prescriptions and dispense records are compared against a limited list of potential Schedule I and Schedule II medication names/ingredients. The app displays only potential Schedule I or II matches, with the available medication name, code, and prescription or dispense date. | Available medication request and dispense records returned by the FHIR server |
+| Physicians seen | Clinicians referenced by patient encounters. The app attempts to resolve Practitioner and PractitionerRole details and show name, specialty, contact information, and encounter dates. | Last 36 months |
+| Hospitalizations | Inpatient Encounter records, including facility when available, admission and discharge dates, status, admission source, discharge disposition, and encounter type. | Last 12 months |
+
+### Important data limitations
+
+- The app is read-only. It does not create or update FHIR resources.
+- The app can display only data that the connected FHIR server returns and that the patient has authorized the app to read. A missing section or field does not necessarily mean the event, test, medication, or clinician does not exist.
+- Missing or incomplete FHIR fields are displayed as **Not recorded** where possible. A malformed record may be omitted or identified as incomplete; other sections are designed to continue loading independently.
+- The Schedule I/II medication comparison is **not a complete medication list**. It shows only potential matches found by comparing medication names/ingredients against a limited reference list. It is not an authoritative or legal determination of a drug's schedule. Confirm the exact ingredient, formulation, strength, and current federal and state rules using authoritative sources.
+- Hospitalizations are identified from inpatient Encounter records coded as inpatient (for example, class code `IMP`). Other encounter classifications may not appear as hospitalizations.
+- The physician section depends on Encounter, Practitioner, and PractitionerRole data being available and authorized.
+
+## QR-code sharing
+
+The app can create a QR code and share page containing the categories selected by the patient:
+
+- Patient identity
+- Summary measurements
+- Laboratory results from the last 12 months
+- Imaging studies and radiology reports from the last 12 months
+- Potential Schedule I/II medication matches
+- Physicians seen in the last 36 months
+- Hospitalizations from the last 12 months
+
+The selected data is embedded in the share URL (compressed when the browser supports it); it is not uploaded to a separate app database. **Anyone who has the share URL or QR code may be able to view the information it contains.** Share it only with someone the patient intends to receive the selected health information. Very large selections may exceed the practical size limit for a single QR code.
 
 ## Files
 
 | File | Purpose |
 | --- | --- |
-| `index.html` | App home and OAuth redirect target. Calls `FHIR.oauth2.ready()` and shows name, gender, birth date, and age. |
-| `launch.html` | Patient standalone launch. Calls `FHIR.oauth2.authorize()`. |
+| `index.html` | Patient dashboard, FHIR data readers, and QR sharing workflow. |
+| `launch.html` | Starts the standalone SMART launch and OAuth authorization. |
+| `share.html` | Decodes and displays the patient-selected information embedded in a share URL and generates its QR code. |
 | `health.html` | Static hosting smoke check. |
 | `.nojekyll` | Serves the files as-is on GitHub Pages. |
-| `README.md` | Publishing instructions and how to sign in. |
+| `README.md` | Project description, data coverage, limitations, and publishing instructions. |
 
 ## Publish and verify
 
 1. Put these files, including `.nojekyll`, at the root of a GitHub project repository and push them to `main`.
 2. In **Settings → Pages → Build and deployment**, select **Deploy from a branch**, then **main** and **/(root)**. Save.
-3. After deployment, open `launch.html`. The SMART sandbox asks you to sign in as a patient. After you approve access, the app opens `index.html` and shows that patient's name, gender, birth date, and age.
+3. After deployment, open `launch.html`. The SMART sandbox asks you to sign in as a patient. After you approve access, the app opens `index.html` and displays the available patient information.
 
 | Page | Default GitHub Pages URL |
 | --- | --- |
@@ -26,6 +64,22 @@ A patient-facing SMART on FHIR app for GitHub Pages. The patient opens the app, 
 
 These URLs assume a project site with the default domain. A repository named `<owner>.github.io` publishes at `https://<owner>.github.io/`, with the file paths directly under that root. [GitHub Pages setup](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
 
-## Patient sign-in
+## Patient sign-in and FHIR access
 
-`launch.html` starts a standalone launch at the [SMART Health IT R4 sandbox](https://launch.smarthealthit.org/). The scope is `launch/patient openid fhirUser patient/Patient.read`, so the sandbox asks which patient is signing in and the app can read that Patient resource. The sandbox sends the browser back to `index.html`, and `FHIR.oauth2.ready()` exchanges the authorization code for an access token. [HL7 SMART App Launch](https://hl7.org/fhir/smart-app-launch/app-launch.html)
+`launch.html` starts a standalone launch at the [SMART Health IT R4 sandbox](https://launch.smarthealthit.org/). The app uses SMART authorization and the signed-in patient's ID to scope its FHIR searches to that patient. The requested read scopes include:
+
+```text
+launch/patient openid fhirUser
+patient/Patient.read
+patient/Observation.read
+patient/ImagingStudy.read
+patient/DiagnosticReport.read
+patient/MedicationRequest.read
+patient/MedicationDispense.read
+patient/Encounter.read
+patient/Practitioner.read
+patient/PractitionerRole.read
+patient/Organization.read
+```
+
+The app uses the SMART JavaScript client to restore the authorized session and read the Patient resource before requesting the other patient data. [HL7 SMART App Launch](https://hl7.org/fhir/smart-app-launch/app-launch.html)
