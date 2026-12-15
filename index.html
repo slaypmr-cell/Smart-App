@@ -128,9 +128,9 @@
 
     <section id="medication-section" class="panel" aria-labelledby="medication-title" hidden>
       <h2 id="medication-title">Schedule I and II medication comparison</h2>
-      <p class="muted">Medication records are compared by medication name and ingredient against a limited reference list based on DEA Schedule I and II examples. A potential match is not a legal determination. Confirm the exact ingredient, formulation, strength, and current federal/state rules.</p>
+      <p class="muted">This is not a complete medication list. It only shows drugs identified as potential Schedule I or Schedule II matches by this comparison. The comparison uses medication names and ingredients against a limited reference list. A potential match is not a legal determination. Confirm the exact ingredient, formulation, strength, and current federal/state rules.</p>
       <p id="medication-loading" class="muted" role="status">Loading medication records…</p>
-      <p id="medication-empty" class="muted" hidden>No medication prescriptions or completed dispenses found.</p>
+      <p id="medication-empty" class="muted" hidden>No potential Schedule I or Schedule II matches were identified in the available medication records.</p>
       <p id="medication-error" class="error" role="alert" hidden>Medication records could not be loaded.</p>
       <div id="medication-list" class="medication-list"></div>
       <p class="muted"><a href="https://www.deadiversion.usdoj.gov/schedules/schedules.html" target="_blank" rel="noopener noreferrer">DEA Controlled Substance Schedules</a> · <a href="https://www.govinfo.gov/content/pkg/CFR-2025-title21-vol9/xhtml/CFR-2025-title21-vol9-part1308.html" target="_blank" rel="noopener noreferrer">21 CFR Part 1308</a></p>
@@ -1011,20 +1011,27 @@
         });
         return Promise.all(requestPromises);
       }).then(function () {
+        // Only retain drugs identified as potential Schedule I or II matches.
+        // This intentionally is not a complete medication list.
+        items = items.map(function (item) {
+          var classification = classifyMedication({ text: item.name });
+          return { item: item, classification: classification };
+        }).filter(function (entry) {
+          return entry.classification.schedule === "I" || entry.classification.schedule === "II";
+        });
         if (!items.length) {
           if (!data.partialFailure) empty.hidden = false;
           return;
         }
         items.sort(function (a, b) {
-          return (b.fillDate || b.authoredOn || "").localeCompare(a.fillDate || a.authoredOn || "");
+          return (b.item.fillDate || b.item.authoredOn || "").localeCompare(a.item.fillDate || a.item.authoredOn || "");
         });
-        latestShareResults.medications = items.map(function (item) {
-          return { name: item.name, snomed: item.snomed, type: item.type, fillDate: item.fillDate, prescriptionDate: item.authoredOn, status: item.status, scheduleAssessment: classifyMedication({ text: item.name }).schedule || "No potential match identified" };
+        latestShareResults.medications = items.map(function (entry) {
+          var item = entry.item;
+          return { name: item.name, snomed: item.snomed, type: item.type, fillDate: item.fillDate, prescriptionDate: item.authoredOn, status: item.status, scheduleAssessment: entry.classification.schedule };
         });
-        items.forEach(function (item) {
-          var concept = { text: item.name };
-          var classification = classifyMedication(concept);
-          addMedicationItem(list, item, classification);
+        items.forEach(function (entry) {
+          addMedicationItem(list, entry.item, entry.classification);
         });
       }).catch(function () {
         error.textContent = "Medication details could not be resolved completely.";
