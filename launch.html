@@ -31,6 +31,8 @@
 
     // authorize() redirects the browser. Code after it does not run
     // unless the sandbox cannot be reached.
+    // this allows the client( patient to be authenticated)
+    // redirect URL is improtatnt because it sents the app back after getting the token
     FHIR.oauth2.authorize({
       // Public client. The sandbox does not require a registered secret.
       clientId: "my_web_app",
