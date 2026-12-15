@@ -245,9 +245,13 @@
       } catch (error) {
         console.error("Patient record section render failed: " + name, error);
         section.hidden = false;
-        var loading = document.getElementById(name === "observations" ? "loading" : name.replace("hospitalizations", "hospitalization") + "-loading");
+        var sectionKey = {
+          observations: "recent-results", labs: "lab", imaging: "imaging",
+          medications: "medication", physicians: "physician", hospitalizations: "hospitalization"
+        }[name];
+        var loading = document.getElementById(name === "observations" ? "loading" : sectionKey + "-loading");
         if (loading) loading.hidden = true;
-        var errorNode = document.getElementById(name === "observations" ? "error" : name.replace("hospitalizations", "hospitalization") + "-error");
+        var errorNode = document.getElementById(name === "observations" ? "error" : sectionKey + "-error");
         if (errorNode) {
           errorNode.textContent = name === "observations"
             ? "Recent measurements could not be displayed. Other patient-record sections may still be available."
@@ -409,9 +413,9 @@
       if (observation.valueBoolean !== undefined) return observation.valueBoolean ? "Positive / true" : "Negative / false";
       if (observation.valueCodeableConcept) {
         var concept = observation.valueCodeableConcept;
-        return concept.text || (concept.coding || []).map(function (coding) {
+        return concept.text || (Array.isArray(concept.coding) ? concept.coding : []).filter(Boolean).map(function (coding) {
           return coding.display || coding.code || "";
-        }).filter(Boolean).join(", ") || "Value not recorded";
+        }).filter(Boolean).join(", ") || "Not recorded";
       }
       if (observation.valueRange) {
         var range = observation.valueRange;
@@ -432,7 +436,7 @@
           return coding.display || coding.code || "";
         }).filter(Boolean).join(", ") || "reason not specified");
       }
-      return "Value not recorded";
+      return "Not recorded";
     }
 
     // Gets a readable test name and code from the Observation.code concept.
@@ -440,10 +444,10 @@
       observation = observation && typeof observation === "object" ? observation : {};
       var concept = observation.code || {};
       if (concept.text) return concept.text;
-      var coding = (concept.coding || []).filter(function (item) {
-        return item.display || item.code;
+      var coding = (Array.isArray(concept.coding) ? concept.coding : []).filter(function (item) {
+        return item && (item.display || item.code);
       })[0];
-      return coding ? (coding.display || coding.code) : "Laboratory observation";
+      return coding ? (coding.display || coding.code) : "Test name not recorded";
     }
 
     // Renders all returned lab observations, including panel components, dates,
@@ -469,7 +473,9 @@
 
       latestShareResults.labs = [];
       recent.forEach(function (observation) {
-        var components = Array.isArray(observation.component) ? observation.component : [];
+        var components = Array.isArray(observation.component) ? observation.component.filter(function (component) {
+          return component && typeof component === "object";
+        }) : [];
         var records = components.length ? components.map(function (component) {
           return {
             code: component.code, valueQuantity: component.valueQuantity,
@@ -486,9 +492,9 @@
           if (!record || typeof record !== "object") return;
           latestShareResults.labs.push({
             name: labObservationName(record), value: labObservationValue(record),
-            date: labObservationDate(record), status: record.status || "",
-            interpretation: (record.interpretation || []).map(codeableConceptLabel).filter(Boolean),
-            referenceRange: (record.referenceRange || []).map(function (range) {
+            date: labObservationDate(record) || "Not recorded", status: record.status || "Not recorded",
+            interpretation: (Array.isArray(record.interpretation) ? record.interpretation : []).map(codeableConceptLabel).filter(Boolean),
+            referenceRange: (Array.isArray(record.referenceRange) ? record.referenceRange : []).map(function (range) {
               if (!range || typeof range !== "object") return "Reference range not recorded";
               if (range.text) return range.text;
               var low = range.low && range.low.value !== undefined ? range.low.value : "";
@@ -507,9 +513,12 @@
         return labObservationDate(b).localeCompare(labObservationDate(a));
       });
       recent.forEach(function (observation) {
-        var components = Array.isArray(observation.component) ? observation.component : [];
+        var components = Array.isArray(observation.component) ? observation.component.filter(function (component) {
+          return component && typeof component === "object";
+        }) : [];
         if (components.length) {
           components.forEach(function (component) {
+            try {
             var combined = {
               code: component.code,
               valueQuantity: component.valueQuantity,
@@ -529,9 +538,18 @@
               referenceRange: observation.referenceRange
             };
             addLabItem(list, combined, labObservationName(combined));
+            } catch (recordError) {
+              console.error("Incomplete laboratory component skipped", recordError);
+              addLabItem(list, {}, "Laboratory component not fully recorded");
+            }
           });
         } else {
-          addLabItem(list, observation, labObservationName(observation));
+          try {
+            addLabItem(list, observation, labObservationName(observation));
+          } catch (recordError) {
+            console.error("Incomplete laboratory result skipped", recordError);
+            addLabItem(list, {}, "Laboratory result not fully recorded");
+          }
         }
       });
     }
@@ -555,8 +573,8 @@
 
       var metadata = [];
       var date = labObservationDate(observation);
-      if (date) metadata.push("Date: " + displayDate(date));
-      if (observation.status) metadata.push("Status: " + observation.status);
+      metadata.push("Date: " + (date ? displayDate(date) : "Not recorded"));
+      metadata.push("Status: " + (observation.status || "Not recorded"));
       var interpretations = Array.isArray(observation.interpretation) ? observation.interpretation : [];
       interpretations.forEach(function (entry) {
         if (!entry || typeof entry !== "object") return;
@@ -565,7 +583,8 @@
         }).filter(Boolean).join(", ");
         if (label) metadata.push("Interpretation: " + label);
       });
-      var ranges = Array.isArray(observation.referenceRange) ? observation.referenceRange : [];
+      var ranges = Array.isArray(observation.referenceRange) ? observation.referenceRange.filter(Boolean) : [];
+      if (!ranges.length) metadata.push("Reference range: Not recorded");
       ranges.forEach(function (range) {
         if (!range || typeof range !== "object") return;
         var low = range.low && range.low.value !== undefined
