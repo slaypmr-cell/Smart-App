@@ -191,24 +191,28 @@
           showPatient(patient);
           document.getElementById("loading").hidden = false;
           return Promise.all([
-            loadObservations(client, patient),
-            loadLabValues(client, patient),
-            loadImaging(client, patient),
-            loadMedications(client, patient),
-            loadPhysicians(client, patient),
-            loadHospitalizations(client, patient)
+            loadSection(loadObservations(client, patient), []),
+            loadSection(loadLabValues(client, patient), []),
+            loadSection(loadImaging(client, patient), { studies: [], reports: [], failed: true }),
+            loadSection(loadMedications(client, patient), { dispenses: [], requests: [], failed: true }),
+            loadSection(loadPhysicians(client, patient), { providers: [], failed: true }),
+            loadSection(loadHospitalizations(client, patient), { records: [], failed: true })
           ]).then(function (results) {
-            return { observations: results[0], labs: results[1], imaging: results[2], medications: results[3], physicians: results[4], hospitalizations: results[5] };
+            return {
+              observations: results[0], labs: results[1], imaging: results[2],
+              medications: results[3], physicians: results[4], hospitalizations: results[5]
+            };
           });
         });
       })
       .then(function (results) {
-        showObservations(results.observations);
-        showLabValues(results.labs);
-        showImaging(results.imaging);
-        showMedications(results.medications);
-        showPhysicians(results.physicians);
-        showHospitalizations(results.hospitalizations);
+        document.getElementById("loading").hidden = true;
+        renderSection("observations", results.observations, showObservations, "recent-results");
+        renderSection("labs", results.labs, showLabValues, "lab-section");
+        renderSection("imaging", results.imaging, showImaging, "imaging-section");
+        renderSection("medications", results.medications, showMedications, "medication-section");
+        renderSection("physicians", results.physicians, showPhysicians, "physician-section");
+        renderSection("hospitalizations", results.hospitalizations, showHospitalizations, "hospitalization-section");
       })
       .catch(function (error) {
         document.getElementById("loading").hidden = true;
@@ -217,12 +221,48 @@
             showError("We couldn't load your patient identity. Please sign in again. " + errorMessage(error));
           }
         } else {
-          showError("We couldn't load recent results. Your patient identity is still available. " + errorMessage(error));
-          document.getElementById("recent-results").hidden = false;
-          document.getElementById("results-list").hidden = false;
-          document.getElementById("empty-state").hidden = true;
+          console.error("Patient record initialization failed", error);
+          showError("Your identity loaded, but the patient record could not be initialized. Please refresh or sign in again.");
         }
       });
+
+    // Convert each request failure into a section-local result so other patient data can load.
+    function loadSection(promise, fallback) {
+      return Promise.resolve(promise).then(function (data) {
+        return { data: data, error: null };
+      }).catch(function (error) {
+        console.error("Patient record section request failed", error);
+        return { data: fallback, error: error };
+      });
+    }
+
+    // Render each section independently; malformed data in one section cannot stop another.
+    function renderSection(name, result, renderer, sectionId) {
+      var section = document.getElementById(sectionId);
+      try {
+        if (result.error) throw result.error;
+        renderer(result.data);
+      } catch (error) {
+        console.error("Patient record section render failed: " + name, error);
+        section.hidden = false;
+        var loading = document.getElementById(name === "observations" ? "loading" : name.replace("hospitalizations", "hospitalization") + "-loading");
+        if (loading) loading.hidden = true;
+        var errorNode = document.getElementById(name === "observations" ? "error" : name.replace("hospitalizations", "hospitalization") + "-error");
+        if (errorNode) {
+          errorNode.textContent = name === "observations"
+            ? "Recent measurements could not be displayed. Other patient-record sections may still be available."
+            : "This section could not be displayed because one or more records were incomplete. Other patient-record sections are still available.";
+          errorNode.hidden = false;
+        }
+        if (name === "observations") {
+          document.getElementById("recent-results").hidden = false;
+          document.getElementById("results-list").hidden = false;
+          ["height-value", "blood-pressure-value", "hdl-value", "ldl-value"].forEach(function (id) {
+            document.getElementById(id).textContent = "Not recorded";
+          });
+        }
+      }
+    }
 
     // Sign-out clears the SMART session and returns to the signed-out home page.
     document.getElementById("sign-out").addEventListener("click", function (event) {
@@ -355,7 +395,8 @@
     // Formats the Observation value[x] variants without discarding non-quantity
     // results; values are displayed in the representation supplied by the FHIR server.
     function labObservationValue(observation) {
-      if (observation.valueQuantity) {
+      observation = observation && typeof observation === "object" ? observation : {};
+      if (observation.valueQuantity && typeof observation.valueQuantity === "object") {
         var quantity = observation.valueQuantity;
         var value = quantity.value === undefined || quantity.value === null
           ? "" : String(quantity.value);
@@ -374,15 +415,15 @@
       }
       if (observation.valueRange) {
         var range = observation.valueRange;
-        return (range.low ? String(range.low.value) : "—") + " to "
-          + (range.high ? String(range.high.value) : "—")
+        return (range.low && range.low.value !== undefined ? String(range.low.value) : "Not recorded") + " to "
+          + (range.high && range.high.value !== undefined ? String(range.high.value) : "Not recorded")
           + ((range.low && range.low.unit) || (range.high && range.high.unit)
             ? " " + ((range.low && range.low.unit) || (range.high && range.high.unit)) : "");
       }
       if (observation.valueRatio) {
         var ratio = observation.valueRatio;
-        return (ratio.numerator ? ratio.numerator.value : "—") + " / "
-          + (ratio.denominator ? ratio.denominator.value : "—");
+        return (ratio.numerator && ratio.numerator.value !== undefined ? ratio.numerator.value : "Not recorded") + " / "
+          + (ratio.denominator && ratio.denominator.value !== undefined ? ratio.denominator.value : "Not recorded");
       }
       if (observation.valueSampledData) return "Sampled data recorded";
       if (observation.dataAbsentReason) {
@@ -396,6 +437,7 @@
 
     // Gets a readable test name and code from the Observation.code concept.
     function labObservationName(observation) {
+      observation = observation && typeof observation === "object" ? observation : {};
       var concept = observation.code || {};
       if (concept.text) return concept.text;
       var coding = (concept.coding || []).filter(function (item) {
@@ -416,6 +458,7 @@
       loading.hidden = true;
 
       var since = dateTwelveMonthsAgo();
+      observations = Array.isArray(observations) ? observations.filter(function (item) { return item && typeof item === "object"; }) : [];
       var recent = observations.filter(function (observation) {
         if (observation.status === "entered-in-error" || observation.status === "cancelled") return false;
         var date = observation.effectiveDateTime
@@ -440,11 +483,13 @@
           };
         }) : [observation];
         records.forEach(function (record) {
+          if (!record || typeof record !== "object") return;
           latestShareResults.labs.push({
             name: labObservationName(record), value: labObservationValue(record),
             date: labObservationDate(record), status: record.status || "",
             interpretation: (record.interpretation || []).map(codeableConceptLabel).filter(Boolean),
             referenceRange: (record.referenceRange || []).map(function (range) {
+              if (!range || typeof range !== "object") return "Reference range not recorded";
               if (range.text) return range.text;
               var low = range.low && range.low.value !== undefined ? range.low.value : "";
               var high = range.high && range.high.value !== undefined ? range.high.value : "";
@@ -514,13 +559,15 @@
       if (observation.status) metadata.push("Status: " + observation.status);
       var interpretations = Array.isArray(observation.interpretation) ? observation.interpretation : [];
       interpretations.forEach(function (entry) {
-        var label = entry.text || (entry.coding || []).map(function (coding) {
+        if (!entry || typeof entry !== "object") return;
+        var label = entry.text || (Array.isArray(entry.coding) ? entry.coding : []).filter(Boolean).map(function (coding) {
           return coding.display || coding.code || "";
         }).filter(Boolean).join(", ");
         if (label) metadata.push("Interpretation: " + label);
       });
       var ranges = Array.isArray(observation.referenceRange) ? observation.referenceRange : [];
       ranges.forEach(function (range) {
+        if (!range || typeof range !== "object") return;
         var low = range.low && range.low.value !== undefined
           ? range.low.value + (range.low.unit ? " " + range.low.unit : "") : "";
         var high = range.high && range.high.value !== undefined
@@ -796,7 +843,7 @@
         });
         var contacts = [];
         [practitioner.telecom].concat(roles.map(function (role) { return role.telecom; })).forEach(function (entries) {
-          (entries || []).forEach(function (entry) { if (entry.value) contacts.push((entry.system || "contact") + ": " + entry.value); });
+          (Array.isArray(entries) ? entries : []).forEach(function (entry) { if (entry && entry.value) contacts.push((entry.system || "contact") + ": " + entry.value); });
         });
         return {
           name: formatPractitionerName(practitioner),
@@ -835,8 +882,8 @@
         var contact = [];
         [practitioner.telecom].concat(roles.map(function (role) { return role.telecom; }))
           .forEach(function (entries) {
-            (entries || []).forEach(function (entry) {
-              if (!entry.value) return;
+            (Array.isArray(entries) ? entries : []).forEach(function (entry) {
+              if (!entry || !entry.value) return;
               var label = entry.system === "phone" ? "Phone: " + entry.value
                 : entry.system === "email" ? "Email: " + entry.value
                 : entry.system === "url" ? "Website: " + entry.value : entry.value;
@@ -875,9 +922,9 @@
     }
 
     function codeableConceptLabel(concept) {
-      if (!concept) return "";
+      if (!concept || typeof concept !== "object") return "";
       if (concept.text) return concept.text;
-      var coding = (concept.coding || []).filter(function (item) { return item.display || item.code; })[0];
+      var coding = (Array.isArray(concept.coding) ? concept.coding : []).filter(function (item) { return item && (item.display || item.code); })[0];
       return coding ? (coding.display || coding.code) : "";
     }
 
@@ -1256,6 +1303,7 @@
     // Shows the four requested result rows, or the empty state if the search
     // returned no entries. Missing individual values show "Not recorded".
     function showObservations(observations) {
+      observations = Array.isArray(observations) ? observations.filter(Boolean) : [];
       document.getElementById("loading").hidden = true;
       document.getElementById("recent-results").hidden = false;
       var hasAny = observations.length > 0;
@@ -1293,6 +1341,7 @@
     // Formats Patient.name defensively because it is a list with optional fields.
     // The student should see the official text name or the available name parts.
     function formatName(patient) {
+      patient = patient && typeof patient === "object" ? patient : {};
       var names = Array.isArray(patient.name) ? patient.name : [];
       var name = names.filter(function (item) { return item && item.use === "official"; })[0]
         || names.filter(Boolean)[0];
@@ -1307,6 +1356,7 @@
     // display "Not recorded" rather than producing a misleading age.
     function formatAge(birthDate) {
       if (!birthDate) return "Not recorded";
+      if (typeof birthDate !== "string") return "Not recorded";
       var parts = birthDate.split("-");
       var year = Number(parts[0]);
       if (!year || isNaN(year)) return "Not recorded";
