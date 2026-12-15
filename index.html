@@ -490,18 +490,26 @@
         }) : [observation];
         records.forEach(function (record) {
           if (!record || typeof record !== "object") return;
-          latestShareResults.labs.push({
-            name: labObservationName(record), value: labObservationValue(record),
-            date: labObservationDate(record) || "Not recorded", status: record.status || "Not recorded",
-            interpretation: (Array.isArray(record.interpretation) ? record.interpretation : []).map(codeableConceptLabel).filter(Boolean),
-            referenceRange: (Array.isArray(record.referenceRange) ? record.referenceRange : []).map(function (range) {
-              if (!range || typeof range !== "object") return "Reference range not recorded";
-              if (range.text) return range.text;
-              var low = range.low && range.low.value !== undefined ? range.low.value : "";
-              var high = range.high && range.high.value !== undefined ? range.high.value : "";
-              return low !== "" || high !== "" ? String(low || "—") + " to " + String(high || "—") : "";
-            }).filter(Boolean)
-          });
+          try {
+            latestShareResults.labs.push({
+              name: labObservationName(record), value: labObservationValue(record),
+              date: labObservationDate(record) || "Not recorded", status: record.status || "Not recorded",
+              interpretation: (Array.isArray(record.interpretation) ? record.interpretation : []).map(codeableConceptLabel).filter(Boolean),
+              referenceRange: (Array.isArray(record.referenceRange) ? record.referenceRange : []).map(function (range) {
+                if (!range || typeof range !== "object") return "Reference range not recorded";
+                if (range.text) return range.text;
+                var low = range.low && range.low.value !== undefined ? range.low.value : "";
+                var high = range.high && range.high.value !== undefined ? range.high.value : "";
+                return low !== "" || high !== "" ? String(low || "Not recorded") + " to " + String(high || "Not recorded") : "Reference range not recorded";
+              }).filter(Boolean)
+            });
+          } catch (recordError) {
+            console.error("Incomplete laboratory result omitted from share data", recordError);
+            latestShareResults.labs.push({
+              name: "Laboratory result not fully recorded", value: "Not recorded",
+              date: "Not recorded", status: "Not recorded"
+            });
+          }
         });
       });
       if (!recent.length) {
@@ -1222,6 +1230,7 @@
     // Checks the Observation.code and component.code codings for a LOINC code;
     // the student should see a row sourced only from a requested code.
     function hasCode(observation, code) {
+      if (!observation || typeof observation !== "object") return false;
       var codings = observation.code && Array.isArray(observation.code.coding)
         ? observation.code.coding : [];
       if (codings.some(function (coding) { return coding.code === code; })) return true;
@@ -1273,6 +1282,7 @@
       var diastolic = null;
       if (panel && Array.isArray(panel.component)) {
         panel.component.forEach(function (component) {
+          if (!component || typeof component !== "object") return;
           var componentCodings = component.code && Array.isArray(component.code.coding)
             ? component.code.coding : [];
           if (componentCodings.some(function (coding) { return coding.code === "8480-6"; })) {
