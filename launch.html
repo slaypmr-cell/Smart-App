@@ -3,14 +3,47 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Sign in | SMART Patient App</title>
+  <title>Review data access | SMART Patient App</title>
+  <style>
+    body { margin: 0; padding: 1.5rem; color: #17212b; background: #f5f7fa; font: 16px/1.55 system-ui, sans-serif; }
+    main { max-width: 54rem; margin: 0 auto; padding: 1.5rem; background: #fff; border: 1px solid #d8e0e8; border-radius: .75rem; }
+    h1, h2 { color: #075a9e; }
+    h1 { margin-top: 0; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { padding: .7rem; text-align: left; vertical-align: top; border-bottom: 1px solid #e5eaf0; }
+    th { color: #465563; }
+    .notice { padding: 1rem; background: #f5f7fa; border-left: 4px solid #075a9e; }
+    button { border: 0; border-radius: .5rem; padding: .8rem 1.1rem; background: #075a9e; color: white; font: inherit; font-weight: 650; cursor: pointer; }
+    button:focus-visible { outline: 3px solid #155eef; outline-offset: 3px; }
+    @media (max-width: 38rem) { body { padding: .6rem; } main { padding: 1rem; } table, tbody, tr, td { display: block; } th { display: none; } td { padding: .35rem 0; border: 0; } tr { padding: .6rem 0; border-bottom: 1px solid #e5eaf0; } td:first-child { font-weight: 700; color: #075a9e; } }
+  </style>
   <script src="https://cdn.jsdelivr.net/npm/fhirclient@3.0.1/bundle/fhir-client.js"></script>
 </head>
 <body>
   <main>
-    <h1>Starting patient sign-in…</h1>
-    <p>You are leaving this page for the SMART sandbox. Sign in there as the patient, then the sandbox sends you back here.</p>
-    <p id="error"></p>
+    <h1>Review the information this app will access</h1>
+    <p>After you continue and authorize access, the app will request the following read-only information from your connected patient record. The information available depends on what your healthcare organization has recorded and made available.</p>
+    <table>
+      <thead><tr><th>Data type</th><th>What it means</th></tr></thead>
+      <tbody>
+        <tr><td>Identification data (Patient)</td><td>Your patient identification and demographic information.</td></tr>
+        <tr><td>Selected data and lab values (Observations)</td><td>Selected measurements and laboratory values, including the available recent results.</td></tr>
+        <tr><td>Imaging study types and dates (ImagingStudy)</td><td>A description of the type of imaging study and its date only. Images are not transferred or displayed.</td></tr>
+        <tr><td>Diagnostic study types and dates (DiagnosticReport)</td><td>The type and date of diagnostic studies only. Diagnostic or radiologist report results and report contents are not transferred or displayed.</td></tr>
+        <tr><td>Prescribed medication records (MedicationRequest)</td><td>Prescription records. The app displays only medications identified as potential Schedule I or Schedule II matches by its limited comparison list.</td></tr>
+        <tr><td>Medication use/dispensing records (MedicationDispense)</td><td>When and which medications from the identified Schedule I/II list were dispensed, when those details are available.</td></tr>
+        <tr><td>Medical appointments (Encounter)</td><td>A description of your recorded medical appointments over the last 36 months.</td></tr>
+        <tr><td>Treating clinicians (Practitioner)</td><td>Identification of clinicians recorded as treating you over the last 36 months.</td></tr>
+        <tr><td>Clinician specialties (PractitionerRole)</td><td>Descriptions of the specialties associated with your recorded care over the last 36 months.</td></tr>
+        <tr><td>Healthcare organizations (Organization)</td><td>Healthcare organizations where you have received recorded medical care over the last 36 months.</td></tr>
+      </tbody>
+    </table>
+    <p class="notice">While this data has been found to facilitate communication with your treating physicians, not all of this data may be pertinent to the reason you will be seen today. The treating physician will determine which data they feel is relevant to your concern at this appointment.</p>
+    <p class="notice">Incomplete or limited medical records can directly impact your care, resulting in delayed or incorrect diagnosis, increased expenses, or adverse reactions that might result in hospitalization or death.</p>
+    <p><strong>Privacy:</strong> This app requests read-only access. You can review selected information before creating a QR code. Anyone who receives the QR code or its link may be able to view the information included in it.</p>
+    <button type="button" id="continue-sign-in">Continue to patient sign-in</button>
+    <p id="status" role="status" aria-live="polite"></p>
+    <p id="error" role="alert"></p>
   </main>
   <script>
     // Patient standalone against the SMART Health IT R4 sandbox.
@@ -29,9 +62,12 @@
       + btoa(JSON.stringify(launchOptions)).replace(/=+$/g, "").replace(/\+/g, "-").replace(/\//g, "_")
       + "/fhir";
 
-    // authorize() redirects the browser. Code after it does not run
-    // unless the sandbox cannot be reached.
-    FHIR.oauth2.authorize({
+    // Authorization begins only after the patient reviews the data categories
+    // and chooses to continue.
+    document.getElementById("continue-sign-in").addEventListener("click", function () {
+      document.getElementById("continue-sign-in").disabled = true;
+      document.getElementById("status").textContent = "Starting secure patient sign-in…";
+      FHIR.oauth2.authorize({
       // Public client. The sandbox does not require a registered secret.
       clientId: "my_web_app",
       // Preserve existing access and add read-only Observation access.
@@ -40,9 +76,11 @@
       // into the full GitHub Pages URL before sending it.
       redirectUri: "index.html",
       iss: sandboxIss
-    }).catch(function (error) {
-      document.querySelector("h1").textContent = "Could not start sign-in";
-      document.getElementById("error").textContent = error.message || String(error);
+      }).catch(function (error) {
+        document.getElementById("continue-sign-in").disabled = false;
+        document.getElementById("status").textContent = "";
+        document.getElementById("error").textContent = error.message || String(error);
+      });
     });
   </script>
 </body>
