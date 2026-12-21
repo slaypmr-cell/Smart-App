@@ -59,7 +59,7 @@
       "", "", "", "", "", "", "",
       0, 1, ""
     ];
-
+//authorization server-- gives the token to allow us to move forward
     var sandboxIss = "https://launch.smarthealthit.org/v/r4/sim/"
       + btoa(JSON.stringify(launchOptions)).replace(/=+$/g, "").replace(/\+/g, "-").replace(/\//g, "_")
       + "/fhir";
@@ -71,11 +71,14 @@
       document.getElementById("status").textContent = "Starting secure patient sign-in…";
       FHIR.oauth2.authorize({
       // Public client. The sandbox does not require a registered secret.
+        // This is where we are authenticated-- where we say who we are. 
       clientId: "my_web_app",
-      // Preserve existing access and add read-only Observation access.
+      // Preserve existing access and add read-only Observation access
+        //this is the authorization process where we state what we are doing.
       scope: "launch/patient openid fhirUser patient/Patient.read patient/Observation.read patient/ImagingStudy.read patient/DiagnosticReport.read patient/MedicationRequest.read patient/MedicationDispense.read patient/Encounter.read patient/Practitioner.read patient/PractitionerRole.read patient/Organization.read",
       // Must be this app's index.html. fhir-client turns the relative URL
       // into the full GitHub Pages URL before sending it.
+        //where do we go once A/A has been complete
       redirectUri: "index.html",
       iss: sandboxIss
       }).catch(function (error) {
