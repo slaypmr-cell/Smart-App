@@ -1175,7 +1175,7 @@
           && study.status !== "registered";
       });
       var completedReports = data.reports.filter(function (report) {
-        return ["final", "amended", "corrected"].indexOf(report.status) !== -1;
+        return report.status !== "cancelled" && report.status !== "entered-in-error";
       });
       latestShareResults.imaging = completedStudies.map(function (study) {
         return { type: study.description || (study.modality || []).map(function (m) { return m.display || m.code || ""; }).filter(Boolean).join(", ") || "Imaging study", date: study.started || "" };
