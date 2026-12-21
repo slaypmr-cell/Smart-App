@@ -11,9 +11,9 @@ After sign-in, the app displays the following information when it is available i
 | Patient identity | Patient name, gender, birth date, and calculated age. | Current Patient resource |
 | Summary measurements | Height, blood pressure (systolic and diastolic), HDL cholesterol, and LDL cholesterol. | Most recent matching observations available |
 | Laboratory results | Laboratory-category Observation records, including test name, result/value, units when supplied, effective date, status, interpretation, and reference range. Panel components are displayed as individual results. | Last 12 months |
-| Imaging | ImagingStudy records and radiology DiagnosticReport records. Displays study/report details and dates, including report conclusions when available. | Last 12 months |
+| Imaging and diagnostic studies | ImagingStudy and all DiagnosticReport records. Displays only the study type and date; images and diagnostic/radiologist report contents or results are not displayed or included in QR sharing. | Last 12 months |
 | Schedule I and II medication matches | Medication prescriptions and dispense records are compared against a limited list of potential Schedule I and Schedule II medication names/ingredients. The app displays only potential Schedule I or II matches, with the available medication name, code, and prescription or dispense date. | Available medication request and dispense records returned by the FHIR server |
-| Physicians seen | Clinicians referenced by patient encounters. The app attempts to resolve Practitioner and PractitionerRole details and show name, specialty, contact information, and encounter dates. | Last 36 months |
+| Medical appointments and treating clinicians | Encounter records describe recorded medical appointments. Practitioner identifies clinicians recorded as treating the patient; PractitionerRole supplies available specialty information. Organization identifies healthcare organizations associated with recorded care. | Last 36 months |
 | Hospitalizations | Inpatient Encounter records, including facility when available, admission and discharge dates, status, admission source, discharge disposition, and encounter type. | Last 12 months |
 
 ### Important data limitations
@@ -32,9 +32,9 @@ The app can create a QR code and share page containing the categories selected b
 - Patient identity
 - Summary measurements
 - Laboratory results from the last 12 months
-- Imaging studies and radiology reports from the last 12 months
+- Imaging and diagnostic study types and dates from the last 12 months (no images or report contents/results)
 - Potential Schedule I/II medication matches
-- Physicians seen in the last 36 months
+- Medical appointments, treating clinicians, specialties, and healthcare organizations from the last 36 months
 - Hospitalizations from the last 12 months
 
 The selected data is embedded in the share URL (compressed when the browser supports it); it is not uploaded to a separate app database. **Anyone who has the share URL or QR code may be able to view the information it contains.** Share it only with someone the patient intends to receive the selected health information. Very large selections may exceed the practical size limit for a single QR code.
@@ -54,7 +54,7 @@ The selected data is embedded in the share URL (compressed when the browser supp
 
 1. Put these files, including `.nojekyll`, at the root of a GitHub project repository and push them to `main`.
 2. In **Settings → Pages → Build and deployment**, select **Deploy from a branch**, then **main** and **/(root)**. Save.
-3. After deployment, open `launch.html`. The SMART sandbox asks you to sign in as a patient. After you approve access, the app opens `index.html` and displays the available patient information.
+3. After deployment, open `launch.html`. The SMART sandbox asks you to sign in as a patient. Before sign-in, `launch.html` presents a plain-language review of the requested data categories and look-back periods. After the patient chooses to continue and authorizes access, the app opens `index.html` and displays the available patient information.
 
 | Page | Default GitHub Pages URL |
 | --- | --- |
