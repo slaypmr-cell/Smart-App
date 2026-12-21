@@ -119,7 +119,8 @@
     </section>
 
     <section id="imaging-section" class="panel" aria-labelledby="imaging-title" hidden>
-      <h2 id="imaging-title">Imaging studies (last 12 months)</h2>
+      <h2 id="imaging-title">Imaging and diagnostic studies (last 12 months)</h2>
+      <p class="muted">Study type and date only. Images and diagnostic/radiologist report contents are not displayed or included in QR sharing.</p>
       <p id="imaging-loading" class="muted" role="status">Loading imaging studies…</p>
       <p id="imaging-empty" class="muted" hidden>no studies found</p>
       <p id="imaging-error" class="error" role="alert" hidden>Imaging studies could not be loaded.</p>
@@ -164,7 +165,7 @@
         <label><input type="checkbox" name="share-point" value="patient" checked> Patient name and demographics</label>
         <label><input type="checkbox" name="share-point" value="summary" checked> Height, blood pressure, HDL, LDL</label>
         <label><input type="checkbox" name="share-point" value="labs" checked> All laboratory results (last 12 months)</label>
-        <label><input type="checkbox" name="share-point" value="imaging" checked> Imaging studies and radiology reports (last 12 months)</label>
+        <label><input type="checkbox" name="share-point" value="imaging" checked> Imaging and diagnostic study types and dates (last 12 months; no images or report results)</label>
         <label><input type="checkbox" name="share-point" value="medications" checked> Medication prescriptions and dispenses</label>
         <label><input type="checkbox" name="share-point" value="physicians" checked> Physicians (last 36 months)</label>
         <label><input type="checkbox" name="share-point" value="hospitalizations" checked> Hospitalizations (last 12 months)</label>
@@ -622,7 +623,7 @@
       var imagingQuery = "ImagingStudy?patient=" + patientId
         + "&started=ge" + since + "&_sort=-started&_count=100";
       var reportQuery = "DiagnosticReport?patient=" + patientId
-        + "&category=RAD&date=ge" + since + "&_sort=-date&_count=100";
+        + "&date=ge" + since + "&_sort=-date&_count=100";
 
       function readBundle(query) {
         return client.request(query).then(function (bundle) {
@@ -1177,29 +1178,26 @@
         return ["final", "amended", "corrected"].indexOf(report.status) !== -1;
       });
       latestShareResults.imaging = completedStudies.map(function (study) {
-        return { type: "Imaging study", name: study.description || (study.modality || []).map(function (m) { return m.display || m.code || ""; }).filter(Boolean).join(", ") || "Imaging study", date: study.started || "", detail: study.status || "" };
+        return { type: study.description || (study.modality || []).map(function (m) { return m.display || m.code || ""; }).filter(Boolean).join(", ") || "Imaging study", date: study.started || "" };
       }).concat(completedReports.map(function (report) {
         var code = report.code || {};
-        return { type: "Radiology report", name: code.text || (code.coding && code.coding[0] && (code.coding[0].display || code.coding[0].code)) || "Radiology report", date: report.effectiveDateTime || report.issued || "", detail: report.conclusion || report.status || "" };
+        return { type: code.text || (code.coding && code.coding[0] && (code.coding[0].display || code.coding[0].code)) || "Diagnostic study", date: report.effectiveDateTime || report.issued || "" };
       }));
 
       completedStudies.forEach(function (study) {
-        var date = study.started || "";
         var modalities = Array.isArray(study.modality)
           ? study.modality.map(function (item) {
               return item.display || item.code || "";
             }).filter(Boolean).join(", ") : "";
         var title = study.description || modalities || "Imaging study";
-        addImagingItem(list, title, date, study.status || "Status not recorded");
+        addImagingItem(list, title, study.started || "");
       });
 
       completedReports.forEach(function (report) {
         var code = report.code || {};
         var title = code.text || (Array.isArray(code.coding) && code.coding[0]
-          ? code.coding[0].display || code.coding[0].code : "") || "Radiology report";
-        var conclusion = report.conclusion || "";
-        addImagingItem(list, title, report.effectiveDateTime || report.issued || "",
-          conclusion || "Final report");
+          ? code.coding[0].display || code.coding[0].code : "") || "Diagnostic study";
+        addImagingItem(list, title, report.effectiveDateTime || report.issued || "");
       });
 
       if (!completedStudies.length && !completedReports.length && !data.partialFailure) {
@@ -1209,13 +1207,13 @@
 
     // Adds an imaging study or report to the page using safe text nodes.
     // The student sees the study name, completion/report detail, and date.
-    function addImagingItem(list, title, dateValue, detail) {
+    function addImagingItem(list, title, dateValue) {
       var item = document.createElement("div");
       item.className = "imaging-item";
       var heading = document.createElement("dt");
       heading.textContent = title;
       var description = document.createElement("dd");
-      description.textContent = detail;
+      description.textContent = "";
       if (dateValue) {
         var date = document.createElement("time");
         date.dateTime = dateValue;
