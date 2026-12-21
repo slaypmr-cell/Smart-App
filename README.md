@@ -13,7 +13,8 @@ After sign-in, the app displays the following information when it is available i
 | Laboratory results | Laboratory-category Observation records, including test name, result/value, units when supplied, effective date, status, interpretation, and reference range. Panel components are displayed as individual results. | Last 12 months |
 | Imaging and diagnostic studies | ImagingStudy and all DiagnosticReport records. Displays only the study type and date; images and diagnostic/radiologist report contents or results are not displayed or included in QR sharing. | Last 12 months |
 | Schedule I and II medication matches | Medication prescriptions and dispense records are compared against a limited list of potential Schedule I and Schedule II medication names/ingredients. The app displays only potential Schedule I or II matches, with the available medication name, code, and prescription or dispense date. | Available medication request and dispense records returned by the FHIR server |
-| Medical appointments and treating clinicians | Encounter records describe recorded medical appointments. Practitioner identifies clinicians recorded as treating the patient; PractitionerRole supplies available specialty information. Organization identifies healthcare organizations associated with recorded care. | Last 36 months |
+| Medical appointments and treating clinicians | Encounter records describe recorded medical appointments. Practitioner identifies clinicians recorded as treating the patient; PractitionerRole supplies available specialty information. | Last 36 months |
+| Hospital facility (Organization) | Organization names for inpatient hospitalization facilities, when supplied by the Encounter record. | Last 12 months |
 | Hospitalizations | Inpatient Encounter records, including facility when available, admission and discharge dates, status, admission source, discharge disposition, and encounter type. | Last 12 months |
 
 ### Important data limitations
