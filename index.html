@@ -1172,7 +1172,7 @@
     // Only MRI, CT, CTA, X-ray, ultrasound, and DEXA studies are eligible.
     // FHIR modality codes are included alongside common display-name variants.
     function isSupportedImagingType(value) {
-      var text = String(value || "").toUpperCase().replace(/\\s+/g, " ").trim();
+      var text = String(value || "").toUpperCase().replace(/\s+/g, " ").trim();
       if (!text) return false;
       return /(^|[^A-Z0-9])(MRI|MR|CT|CTA|US|ULTRASOUND|XR|X-?RAY|DXA|DEXA)([^A-Z0-9]|$)/.test(text);
     }
