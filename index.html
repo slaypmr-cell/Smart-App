@@ -120,9 +120,9 @@
 
     <section id="imaging-section" class="panel" aria-labelledby="imaging-title" hidden>
       <h2 id="imaging-title">Imaging and diagnostic studies (last 12 months)</h2>
-      <p class="muted">Study type and date only. Images and diagnostic/radiologist report contents are not displayed or included in QR sharing.</p>
+      <p class="muted">Only MRI, CT, CTA, X-ray, ultrasound (US), and DEXA study types and dates are shown. General clinical notes, images, and diagnostic/radiologist report contents are not displayed or included in QR sharing.</p>
       <p id="imaging-loading" class="muted" role="status">Loading imaging studies…</p>
-      <p id="imaging-empty" class="muted" hidden>no studies found</p>
+      <p id="imaging-empty" class="muted" hidden>No MRI, CT, CTA, X-ray, ultrasound, or DEXA studies found in the last 12 months.</p>
       <p id="imaging-error" class="error" role="alert" hidden>Imaging studies could not be loaded.</p>
       <dl id="imaging-list" class="imaging-list"></dl>
     </section>
@@ -1149,8 +1149,30 @@
         + "-" + String(date.getDate()).padStart(2, "0");
     }
 
-    // Displays completed imaging studies and final radiology reports with dates.
-    // Shows "no studies found" only when both imaging searches succeed and are empty.
+    // Returns the study type text used for filtering and display.
+    function imagingStudyType(study) {
+      return study.description || (Array.isArray(study.modality) ? study.modality.map(function (m) {
+        return m.display || m.code || "";
+      }).filter(Boolean).join(", ") : "") || "Imaging study";
+    }
+
+    function diagnosticReportType(report) {
+      var code = report.code || {};
+      return code.text || (Array.isArray(code.coding) ? code.coding.map(function (item) {
+        return item.display || item.code || "";
+      }).filter(Boolean).join(", ") : "") || "";
+    }
+
+    // Only MRI, CT, CTA, X-ray, ultrasound, and DEXA studies are eligible.
+    // FHIR modality codes are included alongside common display-name variants.
+    function isSupportedImagingType(value) {
+      var text = String(value || "").toUpperCase().replace(/\\s+/g, " ").trim();
+      if (!text) return false;
+      return /(^|[^A-Z0-9])(MRI|MR|CT|CTA|US|ULTRASOUND|XR|X-?RAY|DXA|DEXA)([^A-Z0-9]|$)/.test(text);
+    }
+
+    // Displays only eligible imaging studies and diagnostic reports with dates.
+    // General clinical notes and all other study types are excluded.
     function showImaging(data) {
       var section = document.getElementById("imaging-section");
       var loading = document.getElementById("imaging-loading");
@@ -1172,10 +1194,11 @@
 
       var completedStudies = data.studies.filter(function (study) {
         return study.status !== "cancelled" && study.status !== "entered-in-error"
-          && study.status !== "registered";
+          && study.status !== "registered" && isSupportedImagingType(imagingStudyType(study));
       });
       var completedReports = data.reports.filter(function (report) {
-        return report.status !== "cancelled" && report.status !== "entered-in-error";
+        return report.status !== "cancelled" && report.status !== "entered-in-error"
+          && isSupportedImagingType(diagnosticReportType(report));
       });
       latestShareResults.imaging = completedStudies.map(function (study) {
         return { type: study.description || (study.modality || []).map(function (m) { return m.display || m.code || ""; }).filter(Boolean).join(", ") || "Imaging study", date: study.started || "" };
