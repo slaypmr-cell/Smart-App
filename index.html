@@ -185,7 +185,9 @@
     var latestShareResults = {};
 
     // ready() restores the authorized SMART session; Patient.read() requests
-    // only the signed-in patient's Patient resource and reads its identity fields.
+    // only the signed-in patient's Patient resource and reads its identity fields
+    //this will only be triggered once the person signing in has been authorized and authenticated by the FHIR server. 
+    //Describes the process of mapping all the FHIR componants  to the correct signed in person
     FHIR.oauth2.ready()
       .then(function (client) {
         window.smartClient = client;
