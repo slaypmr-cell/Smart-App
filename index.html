@@ -355,6 +355,8 @@
       document.getElementById("gender").textContent = patient.gender || "Not recorded";
       document.getElementById("birth-date").textContent = patient.birthDate || "Not recorded";
       document.getElementById("age").textContent = formatAge(patient.birthDate);
+      // Patient identity is shareable for every successfully loaded patient.
+      document.getElementById("share-button-wrap").hidden = false;
       latestShareResults.patient = {
         name: formatName(patient),
         gender: patient.gender || "Not recorded",
@@ -1364,7 +1366,6 @@
       document.getElementById("loading").hidden = true;
       document.getElementById("recent-results").hidden = false;
       var hasAny = observations.length > 0;
-      document.getElementById("share-button-wrap").hidden = !hasAny;
       document.getElementById("empty-state").hidden = hasAny;
       document.getElementById("results-list").hidden = !hasAny;
       if (!hasAny) return;
