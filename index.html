@@ -1156,6 +1156,12 @@
       }).filter(Boolean).join(", ") : "") || "Imaging study";
     }
 
+    function imagingStudyModalities(study) {
+      return Array.isArray(study.modality) ? study.modality.map(function (m) {
+        return m.display || m.code || "";
+      }).filter(Boolean).join(" ") : "";
+    }
+
     function diagnosticReportType(report) {
       var code = report.code || {};
       return code.text || (Array.isArray(code.coding) ? code.coding.map(function (item) {
@@ -1194,7 +1200,7 @@
 
       var completedStudies = data.studies.filter(function (study) {
         return study.status !== "cancelled" && study.status !== "entered-in-error"
-          && study.status !== "registered" && isSupportedImagingType(imagingStudyType(study));
+          && study.status !== "registered" && isSupportedImagingType(imagingStudyType(study) + " " + imagingStudyModalities(study));
       });
       var completedReports = data.reports.filter(function (report) {
         return report.status !== "cancelled" && report.status !== "entered-in-error"
