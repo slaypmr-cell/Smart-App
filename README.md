@@ -65,6 +65,35 @@ The selected data is embedded in the share URL (compressed when the browser supp
 
 These URLs assume a project site with the default domain. A repository named `<owner>.github.io` publishes at `https://<owner>.github.io/`, with the file paths directly under that root. [GitHub Pages setup](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
 
+
+## Launch instructions
+
+1. **First URL to open:** Open the published patient sign-in page:
+   [https://slaypmr-cell.github.io/Smart-App/launch.html](https://slaypmr-cell.github.io/Smart-App/launch.html).
+   Do not start with the SMART sandbox URL or the dashboard URL; the app's launch page presents the patient-facing data-access review first.
+
+2. **Sandbox or launcher to use:** Use the **SMART Health IT R4 sandbox** at [https://launch.smarthealthit.org/](https://launch.smarthealthit.org/). The app's `launch.html` page is the launcher for this workflow and constructs the sandbox FHIR endpoint. You do not need to configure a separate launcher.
+
+3. **Launch mode:** Use the **patient standalone** launch mode (the app's sandbox configuration uses launch type `3`). This is a standalone patient sign-in, not an EHR-launched workflow.
+
+4. **Public configuration values and settings:** The current app is configured with these non-secret values:
+   - SMART client ID: `my_web_app` (public client; no client secret is used).
+   - FHIR version: R4.
+   - Redirect URI: `index.html` relative to the published app URL, which resolves to `https://slaypmr-cell.github.io/Smart-App/index.html`.
+   - Requested scopes: `launch/patient`, `openid`, `fhirUser`, and read-only patient scopes for `Patient`, `Observation`, `ImagingStudy`, `DiagnosticReport`, `MedicationRequest`, `MedicationDispense`, `Encounter`, `Practitioner`, `PractitionerRole`, and `Organization`.
+   - No client secret or other private credential should be entered. If adapting the app for another SMART server, its public client registration, issuer URL, and redirect URI must be configured for that server.
+
+5. **Steps to launch, in order:**
+   1. Publish the repository to GitHub Pages using the settings in **Publish and verify** above.
+   2. Open `https://slaypmr-cell.github.io/Smart-App/launch.html`.
+   3. Read the data-access review, including the categories and look-back periods the app requests.
+   4. Select **Continue to patient sign-in**.
+   5. Complete the patient sign-in in the SMART Health IT R4 sandbox and authorize the requested read-only access.
+   6. Allow the sandbox to redirect back to the app's `index.html` dashboard.
+   7. Review the patient information that is available. Use **Generate QR Code** to choose the categories to share, if desired.
+
+6. **What a successful launch should show:** After authorization, the app should return to the GitHub Pages dashboard and display the signed-in patient's identity plus any available measurements, laboratory results, qualifying imaging studies, potential Schedule I/II medication matches, treating clinicians/appointments, and hospitalizations. Some sections may show **Not recorded**, an empty-state message, or an access/data limitation when the sandbox has no matching records; that does not by itself mean launch failed. The **Generate QR Code** control should be available once the patient session has loaded.
+
 ## Patient sign-in and FHIR access
 
 `launch.html` starts a standalone launch at the [SMART Health IT R4 sandbox](https://launch.smarthealthit.org/). The app uses SMART authorization and the signed-in patient's ID to scope its FHIR searches to that patient. The requested read scopes include:
