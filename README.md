@@ -1,6 +1,8 @@
 # SMART Patient App
 
-A read-only, patient-facing SMART on FHIR R4 app hosted on GitHub Pages. A patient signs in through the SMART launch flow, and the app reads data associated with that patient's FHIR record.
+A read-only, patient-facing SMART on FHIR R4 app hosted on GitHub Pages with the goal of helping improve patient and clinican communication in a pain-clinic priavte pratice. 
+THIS APP IS ONLY DESIGNED TO READ SYNTHETIC DATA FROM A PRACTICE PATIENT DATA BASE. NO ACTUAL PATIENT DATA OR INFORMATION IS USED. ANY SUGGESTIONS OF SIMILARITIES BETWEEN REAL PATIENTS IS ONLY HAPPENSTANCE. . 
+This app uses SMART launch flow, and the app reads data associated with that patient's FHIR record and presents in in a clean format to promote ease of sharing and validating information prior to sharing. 
 
 ## Patient data displayed
 
@@ -11,9 +13,9 @@ After sign-in, the app displays the following information when it is available i
 | Patient identity | Patient name, gender, birth date, and calculated age. | Current Patient resource |
 | Summary measurements | Height, blood pressure (systolic and diastolic), HDL cholesterol, and LDL cholesterol. | Most recent matching observations available |
 | Laboratory results | Laboratory-category Observation records, including test name, result/value, units when supplied, effective date, status, interpretation, and reference range. Panel components are displayed as individual results. | Last 12 months |
-| Imaging and diagnostic studies | Only ImagingStudy and DiagnosticReport records matching MRI, CT, CTA, X-ray, ultrasound (US), or DEXA. Displays and shares only the study type and date; general clinical notes, other study types, images, and diagnostic/radiologist report contents or results are excluded. | Last 12 months |
-| Schedule I and II medication matches | Medication prescriptions and dispense records are compared against a limited list of potential Schedule I and Schedule II medication names/ingredients. The app displays only potential Schedule I or II matches, with the available medication name, code, and prescription or dispense date. | Available medication request and dispense records returned by the FHIR server |
-| Medical appointments and treating clinicians | Encounter records describe recorded medical appointments. Practitioner identifies clinicians recorded as treating the patient; PractitionerRole supplies available specialty information. | Last 36 months |
+| Advanced Imaging and diagnostic studies | Only Imaging Study and Diagnostic Report records matching MRI, CT, CTA, X-ray, ultrasound (US), or DEXA are identified. This app displays and shares only the study type and date. No other Data is transfered or gathered. | Last 12 months |
+| Schedule I and II medication matches | Medication prescriptions and dispense records are compared against a public limited list of potential Schedule I and Schedule II medication names/ingredients. The app displays only potential Schedule I or II matches, with the available medication name, code, and prescription or dispense date. | Available medication request and dispense records returned by the FHIR server |
+| Medical appointments and treating clinicians | Encounter records identify other treating clincians with their speicality, credentials and appointment over the last 36 months. | Last 36 months |
 | Hospital facility (Organization) | Organization names for inpatient hospitalization facilities, when supplied by the Encounter record. | Last 12 months |
 | Hospitalizations | Inpatient Encounter records, including facility when available, admission and discharge dates, status, admission source, discharge disposition, and encounter type. | Last 12 months |
 
